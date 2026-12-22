@@ -1,0 +1,98 @@
+services:
+  postgres:
+    image: postgres:19.0-bookworm
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      # Postgres 18+ images declare VOLUME /var/lib/postgresql (PGDATA=/var/lib/postgresql/<major>/docker)
+      - postgres-data:/var/lib/postgresql
+    networks:
+      - postgres-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+
+  rustfs:
+    image: rustfs/rustfs:1.0.4-glibc
+    ports:
+      - target: 9001   # Console (UI) port
+        published: 3001
+        protocol: tcp
+        mode: host
+    environment:
+      RUSTFS_ROOT_USER: ${S3_ROOT_USER}
+      RUSTFS_ROOT_PASSWORD: ${S3_ROOT_PASSWORD}
+      RUSTFS_REGION_NAME: ${S3_REGION}
+    volumes:
+      - rustfs-data:/data
+    networks:
+      - s3-net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:9000/minio/health/live || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  orchestrator:
+    image: ${IMAGE_REGISTRY_URL:?IMAGE_REGISTRY_URL is not set}/orchestrator:dev
+    build: ./orchestrator
+    ports:
+      - "3002:3002"
+    environment:
+      API_PORT: 3002
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+
+      S3_ADMIN_USER: ${S3_ROOT_USER}
+      S3_ADMIN_PASSWORD: ${S3_ROOT_PASSWORD}
+      S3_ENDPOINT_URL: 'http://rustfs:9000'
+      S3_REGION: ${S3_REGION}
+      S3_AUDIO_BUCKET: ${S3_AUDIO_BUCKET}
+
+      STREAMER_DCKR_IMG_NAME: sim-opus-audio-streamer
+      STREAMER_DCKR_CONTAINER_PREFIX: "opus-streamer"
+      AUDIO_GATEWAY_URL: "http://host.docker.internal:4003"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - postgres-net
+      - frontend-net
+      - s3-net
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:$${API_PORT}/health/check || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  frontend:
+    image: ${IMAGE_REGISTRY_URL:?IMAGE_REGISTRY_URL is not set}/frontend:dev
+    build: ./frontend
+    ports:
+      - "3000:80"
+    networks:
+      - frontend-net
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:80/ || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  postgres-data:
+  rustfs-data:
+
+networks:
+  postgres-net:
+  frontend-net:
+  s3-net:
