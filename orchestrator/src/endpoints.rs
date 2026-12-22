@@ -1,7 +1,7 @@
 use axum::{
     Router,
     body::Body,
-    extract::{ConnectInfo, Json, Path, Query, Multipart, State},
+    extract::{ConnectInfo, DefaultBodyLimit, Json, Path, Query, Multipart, State},
     http::{header, HeaderMap, HeaderValue, Method, StatusCode},
     response::{IntoResponse, Response},
     response::sse::{Event, KeepAlive, Sse},
@@ -43,6 +43,10 @@ pub struct CreateAudioStreamerRequest {
     audio_config: Option<db_utils::AudioConfig>
 }
 
+/// Maximum request body size for audio uploads (100 MiB).
+/// Keep in sync with `client_max_body_size` in `frontend/nginx.conf`.
+const MAX_AUDIO_UPLOAD_BYTES: usize = 100 * 1024 * 1024;
+
 pub fn app_router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/health/check", get(health_check))
@@ -57,7 +61,12 @@ pub fn app_router() -> Router<Arc<AppState>> {
         .route("/audio-streamers/{id}", delete(delete_simulated_streamer))
         .route("/audio-streamers/{id}/config", get(get_streamer_audio_config))
         .route("/audio-streamers/{id}/logs", get(stream_service_logs_sse))
-        .route("/audio",  get(download_audio_handler).post(upload_audio_handler))
+        .route(
+            "/audio",
+            get(download_audio_handler)
+                .post(upload_audio_handler)
+                .layer(DefaultBodyLimit::max(MAX_AUDIO_UPLOAD_BYTES)),
+        )
         .route("/audio/list",  get(list_audio_entries))
 
 }
