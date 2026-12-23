@@ -43,13 +43,16 @@ export const UploadAudioModal: React.FC<UploadAudioModalProps> = ({
   const handleSelectFile = async (file: File) => {
     setValidationError(null);
 
-    // Validate mime / extension
-    const isAudio =
-      file.type.startsWith('audio/') ||
-      /\.(wav|mp3|ogg|opus|flac|aac|m4a|weba)$/i.test(file.name);
+    // Keep in sync with is_valid_upload_filename in the orchestrator
+    if (!/\.wav$/i.test(file.name)) {
+      setValidationError('Please select a WAV file (.wav).');
+      return;
+    }
 
-    if (!isAudio) {
-      setValidationError('Please select a valid audio file (.wav, .mp3, .ogg, .opus, .flac).');
+    if (!/^[a-z0-9._-]+\.wav$/i.test(file.name) || file.name.includes('..') || file.name.length > 255) {
+      setValidationError(
+        "Rename the file using only letters, digits, '-', '_' and '.' (no '..', max 255 characters)."
+      );
       return;
     }
 
@@ -144,7 +147,7 @@ export const UploadAudioModal: React.FC<UploadAudioModalProps> = ({
         <input
           ref={fileInputRef}
           type="file"
-          accept="audio/*,.wav,.mp3,.ogg,.opus,.flac,.m4a,.aac"
+          accept=".wav"
           style={{ display: 'none' }}
           onChange={handleFileInputChange}
           disabled={isUploading}
@@ -180,7 +183,7 @@ export const UploadAudioModal: React.FC<UploadAudioModalProps> = ({
                 or <span style={{ color: 'var(--brand-cyan)', textDecoration: 'underline' }}>browse from your computer</span>
               </p>
               <p style={{ fontSize: '11px', color: 'var(--text-disabled)', marginTop: '8px' }}>
-                Supports WAV, MP3, OPUS, OGG, FLAC
+                Supports WAV
               </p>
             </div>
           </div>

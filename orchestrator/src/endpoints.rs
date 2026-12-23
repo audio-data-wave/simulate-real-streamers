@@ -607,6 +607,17 @@ pub async fn upload_audio_handler(
             .map(|s| s.to_string())
             .unwrap_or_else(|| "audio_file".to_string());
 
+        if !is_valid_upload_filename(&file_name) {
+            log::warn!("Rejected upload with invalid or unsupported file name: {file_name:?}");
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(ErrResponse {
+                    err: "Invalid file name: use a .wav file named only with ASCII letters, digits, '-', '_' and '.' (no '..', max 255 characters)".to_string(),
+                }),
+            )
+                .into_response();
+        }
+
         let running_streamer_ids: Vec<Uuid> = match get_running_streamers_using_audio(&state, &file_name).await {
             Ok(streamer_ids) => streamer_ids,
             Err(err) => {
@@ -635,8 +646,6 @@ pub async fn upload_audio_handler(
         }
 
 
-        let content_type_header = field.content_type().map(|s| s.to_string());
-
         let data = match field.bytes().await {
             Ok(bytes) => bytes.to_vec(),
             Err(e) => {
@@ -661,21 +670,12 @@ pub async fn upload_audio_handler(
                 .into_response();
         }
 
-        let is_audio = match infer::get(&data) {
-            Some(kind) => kind.matcher_type() == infer::MatcherType::Audio,
-            None => {
-                content_type_header
-                    .as_deref()
-                    .map(|ct| ct.starts_with("audio/"))
-                    .unwrap_or(false)
-            }
-        };
-
-        if !is_audio {
+        // Check the content too: the streamer can only parse WAV
+        if !infer::audio::is_wav(&data) {
             return (
                 StatusCode::BAD_REQUEST,
                 Json(ErrResponse {
-                    err: "Provided file is not a valid audio format".to_string(),
+                    err: "Provided file is not a valid WAV file".to_string(),
                 }),
             )
                 .into_response();
@@ -741,6 +741,15 @@ fn is_valid_audio_filename(name: &str) -> bool {
         ),
         None => false,
     }
+}
+
+/// Stricter than `is_valid_audio_filename`: the streamer can only parse WAV, while downloads
+/// must keep working for files of other formats that are already stored.
+fn is_valid_upload_filename(name: &str) -> bool {
+    is_valid_audio_filename(name)
+        && FilePath::new(name)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("wav"))
 }
 
 
@@ -1177,5 +1186,19 @@ mod tests {
             "docs/openapi.md is out of date with the rendered OpenAPI documentation. \
              Run `cargo test generate_openapi_docs -- --ignored` to update it."
         );
+    }
+
+    #[test]
+    fn upload_accepts_wav_filenames() {
+        for name in ["church-bells.wav", "1-100038-A-14.wav", "SONG_1.WAV"] {
+            assert!(is_valid_upload_filename(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn upload_rejects_unstreamable_or_undownloadable_filenames() {
+        for name in ["", "audio_file", ".wav", "my song.wav", "a/b.wav", "a..wav", "song.mp3", "song.ogg", "song.flac"] {
+            assert!(!is_valid_upload_filename(name), "{name}");
+        }
     }
 }
