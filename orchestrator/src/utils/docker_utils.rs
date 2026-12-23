@@ -1,7 +1,8 @@
 use bollard::Docker;
 use bollard::errors::Error as BollardError;
 use bollard::models::{
-    ContainerCreateBody, ContainerStateStatusEnum, HostConfig,
+    ContainerCreateBody, ContainerStateStatusEnum, HostConfig, RestartPolicy,
+    RestartPolicyNameEnum,
 };
 use bollard::query_parameters::{
     CreateContainerOptions, ListContainersOptions, RemoveContainerOptions,
@@ -241,7 +242,11 @@ pub async fn launch_container(
     ];
 
     let host_config = HostConfig {
-        auto_remove: Some(true),
+        // Docker rejects a restart policy combined with auto_remove.
+        restart_policy: Some(RestartPolicy {
+            name: Some(RestartPolicyNameEnum::UNLESS_STOPPED),
+            ..Default::default()
+        }),
         extra_hosts: Some(vec!["host.docker.internal:host-gateway".to_string()]),
         ..Default::default()
     };
@@ -263,10 +268,18 @@ pub async fn launch_container(
         .await
         .map_err(|e| format!("Failed to create Docker container: {}", e))?;
 
-    docker
+    if let Err(e) = docker
         .start_container(&container_name, None::<StartContainerOptions>)
         .await
-        .map_err(|e| format!("Failed to start Docker container: {}", e))?;
+    {
+        // Without auto_remove, a leftover container would block relaunching under the same name.
+        if let Err(remove_err) =
+            delete_container(docker, docker_container_prefix, streamer_id).await
+        {
+            log::error!("Failed to remove unstarted container {}: {}", container_name, remove_err);
+        }
+        return Err(format!("Failed to start Docker container: {}", e));
+    }
 
     Ok(container_name)
 }

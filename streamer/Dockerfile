@@ -49,4 +49,4 @@ WORKDIR /app
 # Binarul din ETAPA 1
 COPY --from=builder /usr/src/app/sim-audio-opus-streamer .
 
-CMD ["sh", "-c", "./sim-audio-opus-streamer; echo 'The executable has stopped. Keeping the container running....'; tail -f /dev/null"]
+CMD ["./sim-audio-opus-streamer"]

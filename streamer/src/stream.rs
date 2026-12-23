@@ -56,6 +56,9 @@ pub fn build_packet(
     payload
 }
 
+/// Streams audio over one WebSocket connection.
+///
+/// Returns when the connection is closed or fails, so the caller can reconnect.
 async fn send_audio_adc_loop(
     mut ws_sender: SplitSink<WebSocketStream<MaybeTlsStream<TcpStream>>, Message>,
     mut ws_receiver: SplitStream<WebSocketStream<MaybeTlsStream<TcpStream>>>,
@@ -115,7 +118,7 @@ async fn send_audio_adc_loop(
                     .await
                 {
                     log::error!("Server interrupted WebSocket connection on send: {}", e);
-                    panic!("Server interrupted WebSocket connection on send: {}", e);
+                    return;
                 } else {
                     log::info!(
                         "audio_streamer='{}' published {} AUDIO ADC samples through websockets",
@@ -129,13 +132,13 @@ async fn send_audio_adc_loop(
                 match msg {
                     Some(Ok(Message::Close(reason))) => {
                         log::error!("Server interrupted WebSocket connection: Close frame received: {:?}", reason);
-                        panic!("Server interrupted WebSocket connection: Close frame received: {:?}", reason);
+                        return;
                     }
                     Some(Ok(Message::Ping(data))) => {
                         log::debug!("Received Ping from server, responding with Pong");
                         if let Err(e) = ws_sender.send(Message::Pong(data)).await {
                             log::error!("Server interrupted WebSocket connection on Pong response: {}", e);
-                            panic!("Server interrupted WebSocket connection on Pong response: {}", e);
+                            return;
                         }
                     }
                     Some(Ok(Message::Pong(_))) => {
@@ -146,11 +149,11 @@ async fn send_audio_adc_loop(
                     }
                     Some(Err(e)) => {
                         log::error!("Server interrupted WebSocket connection with error: {}", e);
-                        panic!("Server interrupted WebSocket connection with error: {}", e);
+                        return;
                     }
                     None => {
                         log::error!("Server interrupted WebSocket connection: connection closed by server");
-                        panic!("Server interrupted WebSocket connection: connection closed by server");
+                        return;
                     }
                 }
             }
@@ -206,7 +209,12 @@ pub async fn websocket_connection_handler(
                 )
                 .await;
 
-                log::warn!("Audio loop exited, reconnecting...");
+                // Back off here too: a gateway that accepts and then drops would cause a tight loop.
+                log::warn!(
+                    "Audio loop exited, reconnecting in {} seconds",
+                    RECONNECTION_BACKOFF_SECONDS
+                );
+                tokio::time::sleep(Duration::from_secs(RECONNECTION_BACKOFF_SECONDS)).await;
             }
             Err(e) => {
                 log::error!(
@@ -226,8 +234,7 @@ mod tests {
     use tokio::net::TcpListener;
 
     #[tokio::test]
-    #[should_panic(expected = "Server interrupted WebSocket connection")]
-    async fn test_send_audio_adc_loop_panics_when_server_closes() {
+    async fn test_send_audio_adc_loop_returns_when_server_closes() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
 
@@ -248,21 +255,60 @@ mod tests {
 
         server_handle.await.unwrap();
 
-        // This should panic because server closed the connection
-        send_audio_adc_loop(
-            write,
-            read,
-            *streamer_id.as_bytes(),
-            &streamer_id,
+        // Must return (not panic or hang) so the caller can reconnect
+        time::timeout(
+            Duration::from_secs(5),
+            send_audio_adc_loop(
+                write,
+                read,
+                *streamer_id.as_bytes(),
+                &streamer_id,
+                Uuid::new_v4(),
+                Utc::now().timestamp(),
+                &pcm_buffer,
+                8000,
+                1,
+                1,
+                &mut opus_encoder,
+            ),
+        )
+        .await
+        .expect("audio loop must return once the server closes the connection");
+    }
+
+    #[tokio::test]
+    async fn test_connection_handler_reconnects_with_new_session() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let client_handle = tokio::spawn(websocket_connection_handler(
+            *Uuid::new_v4().as_bytes(),
             Uuid::new_v4(),
-            Utc::now().timestamp(),
-            &pcm_buffer,
+            format!("ws://{}", addr),
+            vec![0.1f32; 8000],
             8000,
             1,
             1,
-            &mut opus_encoder,
-        )
-        .await;
+            audio_provision::create_opus_encoder(8000, 1),
+        ));
+
+        let mut session_ids = Vec::new();
+        for _ in 0..2 {
+            let (stream, _) = time::timeout(Duration::from_secs(10), listener.accept())
+                .await
+                .expect("client must reconnect after a dropped connection")
+                .unwrap();
+            let mut ws_stream = tokio_tungstenite::accept_async(stream).await.unwrap();
+            let Some(Ok(Message::Binary(bin))) = ws_stream.next().await else {
+                panic!("Expected binary message from client");
+            };
+            session_ids.push(Uuid::from_slice(&bin[16..32]).unwrap());
+            assert_eq!(u64::from_le_bytes(bin[40..48].try_into().unwrap()), 0);
+            // Dropping ws_stream kills the connection without a Close frame
+        }
+        client_handle.abort();
+
+        assert_ne!(session_ids[0], session_ids[1]);
     }
 
     #[tokio::test]

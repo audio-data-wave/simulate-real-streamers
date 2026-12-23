@@ -546,7 +546,11 @@ pub async fn get_running_streamers_using_audio(
         )
         .await?;
 
-        if status == Some(docker_utils::ContainerStatus::Running) {
+        // A restarting streamer downloads its audio file again, so it still uses the file.
+        if matches!(
+            status,
+            Some(docker_utils::ContainerStatus::Running | docker_utils::ContainerStatus::Restarting)
+        ) {
             if let Some(config) = db_utils::get_streamer_audio_config(
                 &state.db,
                 &streamer_id,
