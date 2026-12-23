@@ -515,6 +515,12 @@ body {
   border: 1px solid rgba(16, 185, 129, 0.3);
 }
 
+.docker-status-pill.restarting {
+  background-color: var(--status-pending-bg);
+  color: var(--status-pending);
+  border: 1px solid rgba(245, 158, 11, 0.3);
+}
+
 .docker-status-pill.stopped {
   background-color: var(--status-offline-bg);
   color: var(--status-offline);

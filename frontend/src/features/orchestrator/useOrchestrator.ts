@@ -4,7 +4,8 @@ import { orchestratorApi } from './api';
 import { useModals } from '../../context/ModalContext';
 
 export function useOrchestrator() {
-  const [runningStreamerIds, setRunningStreamerIds] = useState<Set<string>>(new Set());
+  // Docker status of every existing streamer container. A streamer without a container is absent.
+  const [streamerStatuses, setStreamerStatuses] = useState<Map<string, string>>(new Map());
   const [settings, setSettings] = useState<OrchestratorSettings>({
     allowed_sample_rates: [8000, 12000, 16000, 24000, 48000],
     allowed_channels: [1, 2],
@@ -18,8 +19,7 @@ export function useOrchestrator() {
   const fetchRunningStreamers = useCallback(async () => {
     setIsLoading(true);
     try {
-      const ids = await orchestratorApi.getRunningStreamers();
-      setRunningStreamerIds(new Set(ids));
+      setStreamerStatuses(await orchestratorApi.getStreamerStatuses());
       setIsHealthy(true);
     } catch (err) {
       setIsHealthy(false);
@@ -44,7 +44,7 @@ export function useOrchestrator() {
     setIsActionLoading(true);
     try {
       await orchestratorApi.startStreamer(payload);
-      setRunningStreamerIds((prev) => new Set([...prev, payload.streamer_id]));
+      setStreamerStatuses((prev) => new Map(prev).set(payload.streamer_id, 'RUNNING'));
 
       const configSummary = payload.audio_config
         ? `\nConfig: ${payload.audio_config.sample_rate}Hz, ${payload.audio_config.num_channels}ch, ${payload.audio_config.chunk_seconds}s chunk.`
@@ -68,8 +68,8 @@ export function useOrchestrator() {
     setIsActionLoading(true);
     try {
       await orchestratorApi.stopStreamer(streamerId);
-      setRunningStreamerIds((prev) => {
-        const next = new Set(prev);
+      setStreamerStatuses((prev) => {
+        const next = new Map(prev);
         next.delete(streamerId);
         return next;
       });
@@ -91,7 +91,7 @@ export function useOrchestrator() {
     setIsActionLoading(true);
     try {
       await orchestratorApi.stopAllStreamers();
-      setRunningStreamerIds(new Set());
+      setStreamerStatuses(new Map());
       showMessage(
         'All running streamer containers have been stopped.',
         'Emergency Stop Executed',
@@ -112,7 +112,7 @@ export function useOrchestrator() {
   }, [fetchRunningStreamers, fetchSettings]);
 
   return {
-    runningStreamerIds,
+    streamerStatuses,
     settings,
     isLoading,
     isActionLoading,

@@ -21,7 +21,7 @@ interface LogEntry {
 
 export interface TerminalDrawerProps {
   audioStreamer: AudioStreamer | null;
-  isRunning: boolean;
+  containerStatus?: string;
   onClose: () => void;
 }
 
@@ -31,7 +31,7 @@ const ANSI_STRIP_REGEX = /\x1b\[[0-9;]*[a-zA-Z]/g;
 
 export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
   audioStreamer,
-  isRunning,
+  containerStatus,
   onClose,
 }) => {
   const [isExpanded, setIsExpanded] = useState(true);
@@ -182,7 +182,7 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
           <Terminal size={15} color="var(--brand-cyan)" />
           <span>Container Console</span>
           <span className="terminal-target-chip active">
-            {audioStreamer.name} ({audioStreamer.id.slice(0, 8)}) • [{isRunning ? 'RUNNING' : 'STOPPED'}]
+            {audioStreamer.name} ({audioStreamer.id.slice(0, 8)}) • [{containerStatus ?? 'STOPPED'}]
           </span>
           <span
             style={{

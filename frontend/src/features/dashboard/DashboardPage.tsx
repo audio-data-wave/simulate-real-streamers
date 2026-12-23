@@ -36,7 +36,7 @@ export const DashboardPage: React.FC = () => {
   } = useAudioStreamers();
 
   const {
-    runningStreamerIds,
+    streamerStatuses,
     settings,
     isLoading: isOrchestratorLoading,
     isActionLoading,
@@ -46,6 +46,8 @@ export const DashboardPage: React.FC = () => {
     stopAllStreamers,
     refreshRunning,
   } = useOrchestrator();
+
+  const runningCount = [...streamerStatuses.values()].filter((s) => s === 'RUNNING').length;
 
   const handleGlobalRefresh = () => {
     fetchAudioStreamers();
@@ -59,7 +61,7 @@ export const DashboardPage: React.FC = () => {
   return (
     <div className="admin-shell">
       <Sidebar
-        runningCount={runningStreamerIds.size}
+        runningCount={runningCount}
         totalStreamers={audioStreamers.length}
         activeTab={activeNavTab}
         onTabChange={setActiveNavTab}
@@ -68,7 +70,7 @@ export const DashboardPage: React.FC = () => {
 
       <main className="admin-main">
         <Header
-          runningCount={runningStreamerIds.size}
+          containerCount={streamerStatuses.size}
           onStopAll={stopAllStreamers}
           onRefresh={handleGlobalRefresh}
           onOpenRegisterStreamer={() => setIsCreateStreamerOpen(true)}
@@ -83,13 +85,13 @@ export const DashboardPage: React.FC = () => {
             <>
               <MetricsGrid
                 totalStreamers={audioStreamers.length}
-                runningContainers={runningStreamerIds.size}
+                runningContainers={runningCount}
                 isOrchestratorOnline={isHealthy}
               />
 
               <AudioStreamerTable
                 audioStreamers={filteredAudioStreamers}
-                runningStreamerIds={runningStreamerIds}
+                streamerStatuses={streamerStatuses}
                 searchQuery={searchQuery}
                 onSearchChange={setSearchQuery}
                 statusFilter={statusFilter}
@@ -110,7 +112,7 @@ export const DashboardPage: React.FC = () => {
       {/* Slide-out Container Log Terminal Drawer */}
       <TerminalDrawer
         audioStreamer={logStreamer}
-        isRunning={logStreamer ? runningStreamerIds.has(logStreamer.id) : false}
+        containerStatus={logStreamer ? streamerStatuses.get(logStreamer.id) : undefined}
         onClose={() => setLogStreamer(null)}
       />
 

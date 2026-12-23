@@ -4,7 +4,7 @@ import { Button } from '../../../components/ui/Button';
 import { useModals } from '../../../context/ModalContext';
 
 export interface BatchControlsProps {
-  runningCount: number;
+  containerCount: number;
   onStopAll: () => Promise<boolean>;
   onRefresh: () => void;
   isLoading: boolean;
@@ -12,7 +12,7 @@ export interface BatchControlsProps {
 }
 
 export const BatchControls: React.FC<BatchControlsProps> = ({
-  runningCount,
+  containerCount,
   onStopAll,
   onRefresh,
   isLoading,
@@ -23,7 +23,7 @@ export const BatchControls: React.FC<BatchControlsProps> = ({
   const handleStopAllClick = () => {
     showConfirm({
       title: 'Emergency Stop All Streamers',
-      message: `Are you sure you want to stop all ${runningCount} active Docker audio streamer services? All audio streaming will cease immediately.`,
+      message: `Are you sure you want to stop all ${containerCount} Docker audio streamer services? All audio streaming will cease immediately.`,
       confirmLabel: 'Stop All Streamers',
       isDanger: true,
       onConfirm: async () => {
@@ -49,11 +49,11 @@ export const BatchControls: React.FC<BatchControlsProps> = ({
         variant="danger"
         size="sm"
         onClick={handleStopAllClick}
-        disabled={runningCount === 0 || isActionLoading}
+        disabled={containerCount === 0 || isActionLoading}
         leftIcon={<Square size={13} fill="currentColor" />}
         title="Stop all running streamer services across the cluster"
       >
-        Emergency Stop All ({runningCount})
+        Emergency Stop All ({containerCount})
       </Button>
     </div>
   );

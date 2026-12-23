@@ -4,7 +4,7 @@ import { Button } from '../../../components/ui/Button';
 import { BatchControls } from '../../orchestrator/components/BatchControls';
 
 export interface HeaderProps {
-  runningCount: number;
+  containerCount: number;
   onStopAll: () => Promise<boolean>;
   onRefresh: () => void;
   onOpenRegisterStreamer: () => void;
@@ -13,7 +13,7 @@ export interface HeaderProps {
 }
 
 export const Header: React.FC<HeaderProps> = ({
-  runningCount,
+  containerCount,
   onStopAll,
   onRefresh,
   onOpenRegisterStreamer,
@@ -32,7 +32,7 @@ export const Header: React.FC<HeaderProps> = ({
       <div className="topbar-right">
         {/* Batch controls: Sync & Emergency Stop All */}
         <BatchControls
-          runningCount={runningCount}
+          containerCount={containerCount}
           onStopAll={onStopAll}
           onRefresh={onRefresh}
           isLoading={isLoading}

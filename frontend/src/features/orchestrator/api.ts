@@ -23,20 +23,21 @@ export const orchestratorApi = {
     });
   },
 
-  async getRunningStreamers(): Promise<string[]> {
+  async getStreamerStatuses(): Promise<Map<string, string>> {
     const raw = await request<unknown>('/api/orchestrator', '/audio-streamers', {
       method: 'GET',
-      errorContextTitle: 'Failed to fetch running streamer services',
+      errorContextTitle: 'Failed to fetch streamer container statuses',
     });
 
+    const statuses = new Map<string, string>();
     if (Array.isArray(raw)) {
-      return raw.map((item) =>
-        typeof item === 'string'
-          ? item
-          : String(item?.id || item?.streamer_id || item?.audio_streamer_id || '')
-      );
+      for (const item of raw) {
+        if (item?.streamer_id) {
+          statuses.set(String(item.streamer_id), String(item.status || 'UNKNOWN').toUpperCase());
+        }
+      }
     }
-    return [];
+    return statuses;
   },
 
   async startStreamer(payload: AudioStreamerPayload): Promise<unknown> {

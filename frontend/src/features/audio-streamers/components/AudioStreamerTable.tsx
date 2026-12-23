@@ -14,7 +14,7 @@ import { StreamerAckModal } from '../../orchestrator/components/StreamerAckModal
 
 export interface AudioStreamerTableProps {
   audioStreamers: AudioStreamer[];
-  runningStreamerIds: Set<string>;
+  streamerStatuses: Map<string, string>;
   searchQuery: string;
   onSearchChange: (q: string) => void;
   statusFilter: string;
@@ -30,7 +30,7 @@ export interface AudioStreamerTableProps {
 
 export const AudioStreamerTable: React.FC<AudioStreamerTableProps> = ({
   audioStreamers,
-  runningStreamerIds,
+  streamerStatuses,
   searchQuery,
   onSearchChange,
   statusFilter,
@@ -197,7 +197,7 @@ export const AudioStreamerTable: React.FC<AudioStreamerTableProps> = ({
                 </tr>
               ) : (
                 audioStreamers.map((audioStreamer) => {
-                  const isRunning = runningStreamerIds.has(audioStreamer.id);
+                  const containerStatus = streamerStatuses.get(audioStreamer.id);
                   const isRevoked = (audioStreamer.status || '').toLowerCase() === 'revoked';
                   const isLogsActive = activeLogStreamerId === audioStreamer.id;
                   const isChecking = checkingStreamerId === audioStreamer.id;
@@ -226,9 +226,14 @@ export const AudioStreamerTable: React.FC<AudioStreamerTableProps> = ({
                         </button>
                       </td>
                       <td>
-                        <div className={`docker-status-pill ${isRunning ? 'running' : 'stopped'}`}>
+                        <div className={`docker-status-pill ${
+                            containerStatus === 'RUNNING' || containerStatus === 'RESTARTING'
+                              ? containerStatus.toLowerCase()
+                              : 'stopped'
+                          }`}
+                        >
                           <span className="docker-pulse-dot" />
-                          <span>{isRunning ? 'RUNNING' : 'STOPPED'}</span>
+                          <span>{containerStatus ?? 'STOPPED'}</span>
                         </div>
                       </td>
                       <td style={{ textAlign: 'right' }}>
@@ -244,7 +249,8 @@ export const AudioStreamerTable: React.FC<AudioStreamerTableProps> = ({
                             Logs
                           </Button>
 
-                          {isRunning ? (
+                          {/* Any existing container must be removed before the streamer can launch again. */}
+                          {containerStatus ? (
                             <Button
                               variant="danger"
                               size="sm"
