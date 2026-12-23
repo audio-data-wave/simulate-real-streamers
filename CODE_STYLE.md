@@ -1,6 +1,6 @@
-# Rust Code Style Guide
+# Code Style Guide
 
-> Standards and conventions for writing clean, consistent, and maintainable Rust code in this
+> Standards and conventions for writing clean, consistent, and maintainable code in this
 > project.
 
 ## 01 Purpose
@@ -215,3 +215,23 @@ pub async fn create_user(
 - [ ] Document non-obvious logic and architectural decisions
 - [ ] Keep `README.md`, `ARCHITECTURE.md`, and OpenAPI annotations up to date
 - [ ] Remove unused or unnecessary comments
+
+## 11 Frontend (TypeScript / React)
+
+Conventions observed in `frontend/src`. No ESLint or Prettier config exists in the repository.
+
+- [ ] React 19 function components with hooks, TypeScript in `strict` mode, plain CSS in
+      `src/styles/globals.css` (no CSS framework)
+- [ ] Group code by feature under `src/features/<feature-name>/` (kebab-case folder), each with:
+  - `api.ts`: one exported object of API calls (e.g. `orchestratorApi`)
+  - `types.ts`: request and response types
+  - `use<Feature>.ts`: hook that owns state and calls `api.ts`
+  - `components/`: feature components
+- [ ] Shared primitives go in `src/components/ui/`, shared modals in `src/components/modals/`
+- [ ] Component files use PascalCase and match the component name (e.g. `AudioStreamerTable.tsx`)
+- [ ] Functions and variables use camelCase; types and interfaces use PascalCase
+- [ ] 2 spaces for indentation, single quotes, relative imports (no `@/` alias is configured)
+- [ ] Send every HTTP call through `services/httpClient.ts` `request()` with a relative base
+      (`/api/orchestrator` or `/api/analyzer`); never hardcode a host or port
+- [ ] Report errors through `ModalContext` (`showError`) with an `errorContextTitle`
+- [ ] Keep filtering and searching of tables in the browser; do not add backend queries for them
