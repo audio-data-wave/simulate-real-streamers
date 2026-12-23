@@ -65,16 +65,43 @@ def upload_audio() -> str:
     return key
 
 
+def streamer_status() -> str | None:
+    code, text = request("GET", "/audio-streamers")
+    if code != 200:
+        die(f"listing streamers failed (HTTP {code}): {text}")
+    for streamer in json.loads(text):
+        if streamer["streamer_id"] == STREAMER_ID.lower():
+            return streamer["status"]
+    return None
+
+
+def has_audio_config() -> bool:
+    code, text = request("GET", f"/audio-streamers/{STREAMER_ID}/config")
+    if code not in (200, 404):
+        die(f"reading streamer config failed (HTTP {code}): {text}")
+    return code == 200
+
+
 def launch_streamer(audio_key: str) -> None:
-    payload = {
-        "streamer_id": STREAMER_ID,
-        "audio_config": {
+    status = streamer_status()
+    if status in ("RUNNING", "RESTARTING"):
+        print(f"streamer {STREAMER_ID} already exists (status {status}): nothing to launch")
+        return
+    if status is not None:
+        die(f"streamer {STREAMER_ID} has a container with status {status}: "
+            f"remove it with DELETE /audio-streamers/{STREAMER_ID}, then re-run")
+
+    payload: dict = {"streamer_id": STREAMER_ID}
+    # A stored config is immutable: sending another one is rejected
+    if has_audio_config():
+        print(f"streamer {STREAMER_ID} already has an audio config: reusing it")
+    else:
+        payload["audio_config"] = {
             "s3_audio_key": audio_key,
             "chunk_seconds": 1,
             "num_channels": 1,
             "sample_rate": 48000,
-        },
-    }
+        }
     code, text = request("POST", "/audio-streamers", json.dumps(payload).encode(),
                          "application/json")
     if code != 201:

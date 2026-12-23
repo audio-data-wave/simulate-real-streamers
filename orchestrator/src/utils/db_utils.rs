@@ -17,6 +17,7 @@ pub struct AudioConfig {
     pub sample_rate: SampleRate,
     #[schema(value_type = NumChannelsType)]
     pub num_channels: ChannelCount,
+    #[schema(minimum = 1, maximum = 60)]
     pub chunk_seconds: u64,
     pub s3_audio_key: String,
 }
@@ -134,4 +135,16 @@ pub async fn get_streamer_audio_config(
         .map_err(|e: DbErr| format!("Postgres SELECT error: {}", e))?;
 
     row.map(AudioConfig::try_from).transpose()
+}
+
+/// Compensates `create_streamer_audio_config` when the launch that followed it failed.
+pub async fn delete_streamer_audio_config(
+    db: &DatabaseConnection,
+    streamer_id: &Uuid,
+) -> Result<(), String> {
+    audio_configs::Entity::delete_by_id(*streamer_id)
+        .exec(db)
+        .await
+        .map(|_| ())
+        .map_err(|e: DbErr| format!("Postgres DELETE error: {}", e))
 }

@@ -47,6 +47,10 @@ pub struct CreateAudioStreamerRequest {
 /// Keep in sync with `client_max_body_size` in `frontend/nginx.conf`.
 const MAX_AUDIO_UPLOAD_BYTES: usize = 100 * 1024 * 1024;
 
+/// Accepted `chunk_seconds` range. Zero would make the streamer panic in `tokio::time::interval`.
+/// Keep in sync with the `AudioConfig` schema and the options offered by the frontend.
+const CHUNK_SECONDS_RANGE: std::ops::RangeInclusive<u64> = 1..=60;
+
 pub fn app_router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/health/check", get(health_check))
@@ -254,6 +258,7 @@ async fn get_streamer_audio_config(
     path = "/audio-streamers",
     responses(
         (status = StatusCode::CREATED, body = MsgResponse, description = "Successfully created a simulated audio streamer"),
+        (status = StatusCode::BAD_REQUEST, body = ErrResponse, description = "Invalid audio config, missing audio file, or a config already exists for this audio streamer"),
         (status = StatusCode::NOT_FOUND, body = ErrResponse, description = "No audio config was stored for this audio streamer"),
         (status = StatusCode::INTERNAL_SERVER_ERROR, description = "An error occured"),
     ),
@@ -277,7 +282,37 @@ async fn create_simulated_streamer(
     );
 
 
+    let config_created_by_request = payload.audio_config.is_some();
+
     if let Some(audio_config) = payload.audio_config {
+        // The config is immutable once stored, so reject unusable values before the insert
+        if let Err(e) = validate_audio_config(&audio_config) {
+            log::error!("Invalid audio config: {}", e);
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(ErrResponse::from(&format!("Invalid audio config: {}", e)))
+            ).into_response();
+        }
+
+        match s3_utils::file_exists(
+            &state.s3_client,
+            &state.s3_config.bucket,
+            &audio_config.s3_audio_key,
+        ).await {
+            Ok(true) => {},
+            Ok(false) => {
+                log::error!("Audio file '{}' does not exist", audio_config.s3_audio_key);
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(ErrResponse::from(&format!("Audio file '{}' does not exist", audio_config.s3_audio_key)))
+                ).into_response();
+            },
+            Err(e) => {
+                log::error!("Failed to check S3 key existence: {}", e);
+                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            }
+        }
+
         match db_utils::create_streamer_audio_config(
             &state.db,
             &payload.streamer_id,
@@ -351,6 +386,18 @@ async fn create_simulated_streamer(
             .into_response(),
         Err(err) => {
             log::error!("Failed to create container due to: {}", err);
+
+            // Only undo this request's own insert: a config stored earlier must survive
+            if config_created_by_request {
+                match db_utils::delete_streamer_audio_config(&state.db, &payload.streamer_id).await {
+                    Ok(()) => log::info!("Rolled back audio config for audio streamer: {}", payload.streamer_id),
+                    Err(e) => log::error!(
+                        "Failed to roll back audio config for audio streamer {}: {}",
+                        payload.streamer_id, e
+                    ),
+                }
+            }
+
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         }
     }
@@ -750,6 +797,24 @@ fn is_valid_upload_filename(name: &str) -> bool {
         && FilePath::new(name)
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("wav"))
+}
+
+
+/// Checks the values that can be verified without I/O.
+fn validate_audio_config(config: &db_utils::AudioConfig) -> Result<(), String> {
+    if !CHUNK_SECONDS_RANGE.contains(&config.chunk_seconds) {
+        return Err(format!(
+            "chunk_seconds must be between {} and {}",
+            CHUNK_SECONDS_RANGE.start(),
+            CHUNK_SECONDS_RANGE.end(),
+        ));
+    }
+
+    if !is_valid_upload_filename(&config.s3_audio_key) {
+        return Err("s3_audio_key must be the name of an uploaded .wav file".to_string());
+    }
+
+    Ok(())
 }
 
 
@@ -1199,6 +1264,33 @@ mod tests {
     fn upload_rejects_unstreamable_or_undownloadable_filenames() {
         for name in ["", "audio_file", ".wav", "my song.wav", "a/b.wav", "a..wav", "song.mp3", "song.ogg", "song.flac"] {
             assert!(!is_valid_upload_filename(name), "{name}");
+        }
+    }
+
+    fn audio_config(chunk_seconds: u64, s3_audio_key: &str) -> db_utils::AudioConfig {
+        db_utils::AudioConfig {
+            sample_rate: SampleRate::Rate48000,
+            num_channels: ChannelCount::Mono,
+            chunk_seconds,
+            s3_audio_key: s3_audio_key.to_string(),
+        }
+    }
+
+    #[test]
+    fn test_chunk_seconds_bounds() {
+        for (chunk_seconds, is_valid) in [(0, false), (1, true), (60, true), (61, false)] {
+            assert_eq!(
+                validate_audio_config(&audio_config(chunk_seconds, "a.wav")).is_ok(),
+                is_valid,
+                "chunk_seconds = {chunk_seconds}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_unusable_audio_keys_are_rejected() {
+        for key in ["", "a.mp3", "../a.wav", "a b.wav"] {
+            assert!(validate_audio_config(&audio_config(1, key)).is_err(), "key = {key:?}");
         }
     }
 }

@@ -154,6 +154,16 @@
               }
             }
           },
+          "400": {
+            "description": "Invalid audio config, missing audio file, or a config already exists for this audio streamer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrResponse"
+                }
+              }
+            }
+          },
           "404": {
             "description": "No audio config was stored for this audio streamer",
             "content": {
@@ -423,7 +433,8 @@
           "chunk_seconds": {
             "type": "integer",
             "format": "int64",
-            "minimum": 0
+            "maximum": 60,
+            "minimum": 1
           },
           "num_channels": {
             "$ref": "#/components/schemas/u8"

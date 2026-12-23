@@ -175,7 +175,7 @@ Required: yes
 | Field | Type | Optional | Constraints | Description |
 |---|---|---|---|---|
 | `audio_config` | object (`AudioConfig`) \| null | yes |  |  |
-| `audio_config.chunk_seconds` | integer (int64) | no | min: 0 |  |
+| `audio_config.chunk_seconds` | integer (int64) | no | min: 1, max: 60 |  |
 | `audio_config.num_channels` | integer (int32, `u8`) | no | min: 0 |  |
 | `audio_config.s3_audio_key` | string | no |  |  |
 | `audio_config.sample_rate` | integer (int32, `u32`) | no | min: 0 |  |
@@ -186,6 +186,7 @@ Required: yes
 | Status | Description | Content-Type | Schema |
 |---|---|---|---|
 | 201 | Successfully created a simulated audio streamer | `application/json` | `MsgResponse` |
+| 400 | Invalid audio config, missing audio file, or a config already exists for this audio streamer | `application/json` | `ErrResponse` |
 | 404 | No audio config was stored for this audio streamer | `application/json` | `ErrResponse` |
 | 500 | An error occured | – | – |
 
@@ -194,6 +195,12 @@ Required: yes
 | Field | Type | Optional | Constraints | Description |
 |---|---|---|---|---|
 | `msg` | string | no |  |  |
+
+##### 400 Bad Request – `ErrResponse`
+
+| Field | Type | Optional | Constraints | Description |
+|---|---|---|---|---|
+| `err` | string | no |  |  |
 
 ##### 404 Not Found – `ErrResponse`
 

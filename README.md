@@ -254,7 +254,8 @@ from this folder (where `church-bells.wav` lives) after `docker compose up`.
 
 1. ingests `church-bells.wav` with `POST /audio` (upload creates or replaces the file)
 2. registers an audio config + launches a streamer with `POST /audio-streamers`
-   (`chunk_seconds = 1`, `num_channels = 1`, `sample_rate = 48000`)
+   (`chunk_seconds = 1`, `num_channels = 1`, `sample_rate = 48000`). A stored config is reused, and
+   an already running streamer is left untouched
 
 ```bash
 ./bootstrap.py
@@ -267,6 +268,5 @@ streamer). Source: [bootstrap.py](bootstrap.py).
 Caveats (not verified against a running stack):
 
 - the spec has no `POST /audio-config`: the config is part of the `POST /audio-streamers` body
-- re-running `POST /audio-streamers` with an existing `streamer_id` is not documented in the OpenAPI
-  spec; the "check/kill exists" step in [Create audio config](#create-audio-config) suggests the old
-  container is replaced
+- re-running `POST /audio-streamers` never replaces an existing container: remove it first with
+  `DELETE /audio-streamers/{id}`
