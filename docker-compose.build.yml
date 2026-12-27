@@ -1,11 +1,21 @@
+# Limit RAM usage while compiling the Rust services
+x-rust-build-args: &rust-build-args
+  CARGO_BUILD_JOBS: 2
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 2
+
 services:
   streamer:
     image: ${IMAGE_REGISTRY_URL:?IMAGE_REGISTRY_URL is not set}/streamer:${IMAGE_TAG:?IMAGE_TAG is not set}
-    build: ./streamer
+    build:
+      context: ./streamer
+      args: *rust-build-args
+
 
   orchestrator:
     image: ${IMAGE_REGISTRY_URL:?IMAGE_REGISTRY_URL is not set}/orchestrator:${IMAGE_TAG:?IMAGE_TAG is not set}
-    build: ./orchestrator
+    build:
+      context: ./orchestrator
+      args: *rust-build-args
 
   frontend:
     image: ${IMAGE_REGISTRY_URL:?IMAGE_REGISTRY_URL is not set}/frontend:${IMAGE_TAG:?IMAGE_TAG is not set}

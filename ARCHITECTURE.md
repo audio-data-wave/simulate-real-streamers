@@ -74,7 +74,7 @@ simulate-real-streamers/
 ├── docker-compose.yml          # postgres, rustfs, orchestrator, frontend
 ├── docker-compose.build.yml    # builds streamer, orchestrator, frontend images
 ├── docker-compose.streamer.yml # runs one streamer by hand (manual testing)
-├── .env.example                # credentials, bucket, IMAGE_REGISTRY_URL
+├── .env.example                # credentials, bucket, IMAGE_REGISTRY_URL, IMAGE_TAG
 ├── bootstrap.py                # idempotent seed: upload church-bells.wav + launch one streamer
 ├── church-bells.wav            # sample audio for bootstrap
 ├── docs/adr/                   # architecture decision records (ADR-001..003)
@@ -99,6 +99,10 @@ simulate-real-streamers/
         ├── context/            # ModalContext (global error / message modals)
         └── services/           # httpClient, errorParser, pagination
 ```
+
+Standard Rust service layout. Create each new service's `Dockerfile` from
+`Dockerfile.template-rs` at the repository root (see "New Rust services" in the root `AGENTS.md`):
+
 
 ## 04 Orchestrator
 
@@ -192,7 +196,7 @@ Container created by `docker_utils::launch_container`:
 
 | Setting          | Value                                                              |
 |------------------|--------------------------------------------------------------------|
-| Image            | `STREAMER_DCKR_IMG_NAME` (compose: `streamer`)                     |
+| Image            | `STREAMER_DCKR_IMG_NAME` (compose: `<registry>/streamer:<tag>`)    |
 | Name             | `STREAMER_DCKR_CONTAINER_PREFIX-<uuid>` (compose: `opus-streamer`) |
 | Restart policy   | `unless-stopped`                                                   |
 | Extra hosts      | `host.docker.internal:host-gateway`                                |
@@ -389,7 +393,8 @@ docker compose up -d
 ./bootstrap.py
 ```
 
-- `IMAGE_REGISTRY_URL` is required by every compose file.
+- `IMAGE_REGISTRY_URL` is required by every compose file. `IMAGE_TAG` is required by
+  `docker-compose.yml` and `docker-compose.build.yml`.
 - The orchestrator mounts `/var/run/docker.sock`, so it can create containers on the host.
 
 ### Environment (orchestrator)

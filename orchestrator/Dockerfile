@@ -1,15 +1,9 @@
-# 1. BASE (chef)
-FROM rust:1.99.0-bookworm AS chef
+# STAGE 1: BASE (chef)
+FROM rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d AS chef
 
-RUN apt-get update && apt-get install -y \
-    build-essential \
-    pkg-config \
-    libssl-dev \
-    cmake \
-    perl \
-    curl \
-    ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
+# Values are set in docker-compose.yml (build.args)
+ARG CARGO_BUILD_JOBS=2
+ARG CARGO_PROFILE_RELEASE_CODEGEN_UNITS=2
 
 RUN cargo install cargo-chef
 
@@ -20,7 +14,6 @@ WORKDIR /app
 FROM chef AS planner
 
 COPY Cargo.toml Cargo.lock ./
-COPY migrations ./migrations
 COPY src ./src
 
 RUN cargo chef prepare --recipe-path recipe.json
@@ -38,6 +31,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 
 # 4. FINAL BUILD
 COPY Cargo.toml Cargo.lock ./
+# SQL files are embedded at compile time (include_str!)
 COPY migrations ./migrations
 COPY src ./src
 
@@ -48,16 +42,18 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 
 
 # 5. RUNTIME (on glibc)
-FROM debian:bookworm-slim
+FROM debian:bookworm-20261218-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
 
 RUN apt-get update && apt-get install -y \
     ca-certificates \
-    libssl3 \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
 COPY --from=builder /app/orchestrator .
+
+# API_PORT in docker-compose.yml
+EXPOSE 3002
 
 CMD ["./orchestrator"]

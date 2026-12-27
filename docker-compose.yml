@@ -1,3 +1,8 @@
+# Limit RAM usage while compiling the Rust services
+x-rust-build-args: &rust-build-args
+  CARGO_BUILD_JOBS: 2
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 2
+
 services:
   postgres:
     image: postgres:19.0-bookworm
@@ -37,8 +42,10 @@ services:
       start_period: 10s
 
   orchestrator:
-    image: ${IMAGE_REGISTRY_URL:?IMAGE_REGISTRY_URL is not set}/orchestrator:${IMAGE_TAG:IMAGE_TAG unset}
-    build: ./orchestrator
+    image: ${IMAGE_REGISTRY_URL:?IMAGE_REGISTRY_URL is not set}/orchestrator:${IMAGE_TAG:?IMAGE_TAG is not set}
+    build:
+      context: ./orchestrator
+      args: *rust-build-args
     ports:
       - "127.0.0.1:3002:3002"
     environment:
@@ -51,7 +58,7 @@ services:
       S3_REGION: ${S3_REGION}
       S3_AUDIO_BUCKET: ${S3_AUDIO_BUCKET}
 
-      STREAMER_DCKR_IMG_NAME: streamer
+      STREAMER_DCKR_IMG_NAME: ${IMAGE_REGISTRY_URL:?IMAGE_REGISTRY_URL is not set}/streamer:${IMAGE_TAG:?IMAGE_TAG is not set}
       STREAMER_DCKR_CONTAINER_PREFIX: "opus-streamer"
       AUDIO_GATEWAY_URL: "http://host.docker.internal:4003"
     volumes:
@@ -70,7 +77,7 @@ services:
       start_period: 10s
 
   frontend:
-    image: ${IMAGE_REGISTRY_URL:?IMAGE_REGISTRY_URL is not set}/frontend:${IMAGE_TAG:IMAGE_TAG unset}
+    image: ${IMAGE_REGISTRY_URL:?IMAGE_REGISTRY_URL is not set}/frontend:${IMAGE_TAG:?IMAGE_TAG is not set}
     build: ./frontend
     ports:
       - "127.0.0.1:3000:80"

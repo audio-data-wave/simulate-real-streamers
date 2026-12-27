@@ -92,6 +92,19 @@ export CARGO_TARGET_DIR="./target"
   `requirements.txt`, etc.), and follow its existing pinning style. If you can't tell which tool or
   style the project uses, ask.
 
+## New Rust services
+
+- Base the `Dockerfile` of every new Rust microservice on `Dockerfile.template-rs` at the repository
+  root. It is the Dockerfile template for Rust services.
+- Reading that one file is allowed even when it is outside the working folder. This does not allow
+  reading or listing anything else outside the working folder.
+- Copy it to `<service>/Dockerfile`. Don't edit the template unless the developer asks.
+- In the copy, replace every `<CHANGE_EXEC_NAME>` with the binary name, and set `EXPOSE` to the port
+  the service listens on (`8082` is only a placeholder).
+- `CARGO_BUILD_JOBS` and `CARGO_PROFILE_RELEASE_CODEGEN_UNITS` default to `2` in the Dockerfile. Keep
+  those defaults, and pass both under `build.args` in the service's `docker-compose.yml` entry.
+
+
 ## Debugging GitHub pipeline results
 
 When the developer asks to analyze or debug GitHub pipelines, use the `gh` CLI tool to interact
