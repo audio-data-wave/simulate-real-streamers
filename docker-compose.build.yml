@@ -1,12 +1,12 @@
 services:
   streamer:
-    image: ${IMAGE_REGISTRY_URL:?IMAGE_REGISTRY_URL is not set}/streamer:dev
+    image: ${IMAGE_REGISTRY_URL:?IMAGE_REGISTRY_URL is not set}/streamer:${IMAGE_TAG:?IMAGE_TAG is not set}
     build: ./streamer
 
   orchestrator:
-    image: ${IMAGE_REGISTRY_URL:?IMAGE_REGISTRY_URL is not set}/orchestrator:dev
+    image: ${IMAGE_REGISTRY_URL:?IMAGE_REGISTRY_URL is not set}/orchestrator:${IMAGE_TAG:?IMAGE_TAG is not set}
     build: ./orchestrator
 
   frontend:
-    image: ${IMAGE_REGISTRY_URL:?IMAGE_REGISTRY_URL is not set}/frontend:dev
+    image: ${IMAGE_REGISTRY_URL:?IMAGE_REGISTRY_URL is not set}/frontend:${IMAGE_TAG:?IMAGE_TAG is not set}
     build: ./frontend

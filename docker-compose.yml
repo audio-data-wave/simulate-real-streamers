@@ -37,7 +37,7 @@ services:
       start_period: 10s
 
   orchestrator:
-    image: ${IMAGE_REGISTRY_URL:?IMAGE_REGISTRY_URL is not set}/orchestrator:dev
+    image: ${IMAGE_REGISTRY_URL:?IMAGE_REGISTRY_URL is not set}/orchestrator:${IMAGE_TAG:IMAGE_TAG unset}
     build: ./orchestrator
     ports:
       - "127.0.0.1:3002:3002"
@@ -70,7 +70,7 @@ services:
       start_period: 10s
 
   frontend:
-    image: ${IMAGE_REGISTRY_URL:?IMAGE_REGISTRY_URL is not set}/frontend:dev
+    image: ${IMAGE_REGISTRY_URL:?IMAGE_REGISTRY_URL is not set}/frontend:${IMAGE_TAG:IMAGE_TAG unset}
     build: ./frontend
     ports:
       - "127.0.0.1:3000:80"
