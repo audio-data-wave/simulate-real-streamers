@@ -9,7 +9,7 @@ use axum::{
 };
 use bollard::container::LogOutput;
 use bollard::query_parameters::LogsOptions;
-use futures_util::{Stream, StreamExt};
+use futures_util::{Stream, StreamExt, stream};
 use std::{net::SocketAddr, os::raw};
 use std::{convert::Infallible, sync::Arc};
 
@@ -510,7 +510,7 @@ async fn delete_all_simulated_streamers(
     ),
     tag = "Audio Streamers",
     summary = "Stream service logs over SSE",
-    description = "Streams Docker service logs for the simulated audio streamer as Server-Sent Events",
+    description = "Streams Docker service logs for the simulated audio streamer as Server-Sent Events. Log lines are unnamed events. A Docker failure is sent as a `stream-error` event. An `end` event is always sent last: clients must close the connection on it, otherwise `EventSource` reconnects and replays the full log.",
 )]
 pub async fn stream_service_logs_sse(
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
@@ -551,9 +551,18 @@ pub async fn stream_service_logs_sse(
             Ok(Event::default().data(line.trim_end()))
         }
         Err(e) => Ok(Event::default()
-            .event("error")
+            // Not named "error": that collides with the native `EventSource` error event.
+            .event("stream-error")
             .data(format!("Docker error: {}", e))),
     });
+
+    // The Docker stream finishes when the container stops or doesn't exist. Tell the client, so it
+    // closes the connection instead of reconnecting and replaying the full log.
+    // Data must not be empty: browsers don't dispatch events without data.
+    let end_event = stream::once(async {
+        Ok(Event::default().event("end").data("Log stream ended"))
+    });
+    let stream = stream.chain(end_event);
 
     Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
 }

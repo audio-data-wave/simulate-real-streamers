@@ -316,7 +316,7 @@ No body.
 
 **Stream service logs over SSE**
 
-Streams Docker service logs for the simulated audio streamer as Server-Sent Events
+Streams Docker service logs for the simulated audio streamer as Server-Sent Events. Log lines are unnamed events. A Docker failure is sent as a `stream-error` event. An `end` event is always sent last: clients must close the connection on it, otherwise `EventSource` reconnects and replays the full log.
 
 #### Parameters
 

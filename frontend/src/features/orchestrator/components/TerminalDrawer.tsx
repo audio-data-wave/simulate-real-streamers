@@ -11,6 +11,7 @@ import {
   Check,
   ArrowUpToLine,
   ArrowDownToLine,
+  RefreshCw,
 } from 'lucide-react';
 import { AudioStreamer } from '../../audio-streamers/types';
 
@@ -27,6 +28,7 @@ export interface TerminalDrawerProps {
 
 // Regex to strip Docker daemon RFC3339 timestamps if still emitted by backend
 const DOCKER_TIMESTAMP_REGEX = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z\s*/;
+const MAX_LOG_LINES = 1000;
 const ANSI_STRIP_REGEX = /\x1b\[[0-9;]*[a-zA-Z]/g;
 
 export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
@@ -41,6 +43,10 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
   const [unreadCount, setUnreadCount] = useState(0);
   const [copiedLineId, setCopiedLineId] = useState<string | null>(null);
 
+  // Incremented to open a new stream for the same streamer
+  const [streamAttempt, setStreamAttempt] = useState(0);
+
+  const eventSourceRef = useRef<EventSource | null>(null);
   const terminalBodyRef = useRef<HTMLDivElement>(null);
   const isAutoScrollRef = useRef(true);
 
@@ -134,44 +140,64 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
     setConnectionStatus('connecting');
     const sseUrl = `/api/orchestrator/audio-streamers/${audioStreamer.id}/logs`;
     const eventSource = new EventSource(sseUrl);
+    eventSourceRef.current = eventSource;
+
+    const appendLog = (msg: string) => {
+      setLogs((prev) => [
+        ...prev.slice(-(MAX_LOG_LINES - 1)),
+        { id: `${Date.now()}-${Math.random()}`, msg },
+      ]);
+    };
 
     eventSource.onopen = () => {
+      // The backend replays the full log on every connection, including automatic reconnects
+      setLogs([]);
+      setUnreadCount(0);
       setConnectionStatus('connected');
     };
 
     eventSource.onmessage = (event) => {
       const raw = event.data as string;
       const cleanMsg = raw
-        .replace(/^[STDERR]\s*/, '')
+        .replace(/^\[STDERR\]\s*/, '')
         .replace(DOCKER_TIMESTAMP_REGEX, '');
 
-      setLogs((prev) => [
-        ...prev.slice(-1000),
-        {
-          id: `${Date.now()}-${Math.random()}`,
-          msg: cleanMsg,
-        },
-      ]);
+      appendLog(cleanMsg);
     };
 
-    eventSource.addEventListener('error', (event) => {
-      const errEvent = event as MessageEvent;
-      if (errEvent.data) {
-        setLogs((prev) => [
-          ...prev,
-          {
-            id: `${Date.now()}-${Math.random()}`,
-            msg: `\x1b[31m[Stream error] ${errEvent.data}\x1b[0m`,
-          },
-        ]);
-      }
+    eventSource.addEventListener('stream-error', (event) => {
+      appendLog(`\x1b[31m[Stream error] ${event.data}\x1b[0m`);
+    });
+
+    // The container stopped or doesn't exist. Without close(), EventSource would reconnect forever.
+    eventSource.addEventListener('end', () => {
+      eventSource.close();
       setConnectionStatus('disconnected');
     });
 
+    // Native connection error: the browser retries by itself unless it gave up (CLOSED)
+    eventSource.onerror = () => {
+      setConnectionStatus(
+        eventSource.readyState === EventSource.CLOSED ? 'disconnected' : 'connecting'
+      );
+    };
+
     return () => {
       eventSource.close();
+      eventSourceRef.current = null;
     };
-  }, [audioStreamer?.id]);
+  }, [audioStreamer?.id, streamAttempt]);
+
+  // Resume when the container is started again after its stream ended.
+  // Must stay below the effect above, which replaces the ref when the streamer changes.
+  useEffect(() => {
+    if (
+      containerStatus === 'RUNNING' &&
+      eventSourceRef.current?.readyState === EventSource.CLOSED
+    ) {
+      setStreamAttempt((prev) => prev + 1);
+    }
+  }, [containerStatus]);
 
   if (!audioStreamer) return null;
 
@@ -196,6 +222,18 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
         </div>
 
         <div className="terminal-actions-right" onClick={(e) => e.stopPropagation()}>
+          {connectionStatus === 'disconnected' && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              style={{ padding: '2px 8px', fontSize: '11px' }}
+              onClick={() => setStreamAttempt((prev) => prev + 1)}
+              title="Reconnect to the log stream"
+            >
+              <RefreshCw size={12} />
+              <span>Reconnect</span>
+            </button>
+          )}
           <button
             type="button"
             className="btn btn-secondary btn-sm"

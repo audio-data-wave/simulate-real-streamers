@@ -156,6 +156,9 @@ Swagger UI: `/swagger-ui`. Spec: `/api-doc/openapi.json`. Full reference:
 
 Error body: `{"err": "<message>"}`. Success message body: `{"msg": "<message>"}`.
 
+Log stream events: unnamed for log lines, `stream-error` for a Docker failure, and a final `end`. Clients
+must close the connection on `end`, otherwise `EventSource` reconnects and replays the full log.
+
 ### Create and launch (`POST /audio-streamers`)
 
 Body: `{"streamer_id": UUID, "audio_config"?: {sample_rate, num_channels, chunk_seconds,
