@@ -219,6 +219,7 @@ pub async fn launch_container(
     docker: &Docker,
     docker_image_name: &str,
     docker_container_prefix: &str,
+    docker_shared_network_name: &str,
 
     // container environment variables:
     streamer_id: Uuid,
@@ -237,16 +238,19 @@ pub async fn launch_container(
         format!("CHUNK_DURATION_SECONDS={}", chunk_duration_seconds),
         format!("AUDIO_GATEWAY_URL={}", audio_gateway_url),
 
-        format!("GET_AUDIO_FILE_EP_URL=http://host.docker.internal:{}/audio", *crate::API_PORT),
+        // `orchestrator` is the compose service name, resolved by Docker DNS on the shared network
+        format!("GET_AUDIO_FILE_EP_URL=http://orchestrator:{}/audio", *crate::API_PORT),
         format!("S3_AUDIO_KEY={}", s3_audio_key),
     ];
 
     let host_config = HostConfig {
+        network_mode: Some(docker_shared_network_name.to_string()),
         // Docker rejects a restart policy combined with auto_remove.
         restart_policy: Some(RestartPolicy {
             name: Some(RestartPolicyNameEnum::UNLESS_STOPPED),
             ..Default::default()
         }),
+        // Still needed: the audio gateway runs outside this compose project
         extra_hosts: Some(vec!["host.docker.internal:host-gateway".to_string()]),
         ..Default::default()
     };

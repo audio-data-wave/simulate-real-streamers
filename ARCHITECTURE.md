@@ -200,7 +200,7 @@ Container created by `docker_utils::launch_container`:
 | Name             | `STREAMER_DCKR_CONTAINER_PREFIX-<uuid>` (compose: `opus-streamer`) |
 | Restart policy   | `unless-stopped`                                                   |
 | Extra hosts      | `host.docker.internal:host-gateway`                                |
-| Network          | not set (Docker default bridge)                                    |
+| Network          | `STREAMERS_DCKR_NETWORK` (compose: `simulate-streamers-network`)   |
 | Env              | see streamer environment below                                     |
 
 ### Upload (`POST /audio`)
@@ -256,7 +256,7 @@ erDiagram
 | `NUM_CHANNELS`           | `1`                                           |
 | `CHUNK_DURATION_SECONDS` | `1`                                           |
 | `AUDIO_GATEWAY_URL`      | `http://host.docker.internal:4003`            |
-| `GET_AUDIO_FILE_EP_URL`  | `http://host.docker.internal:<API_PORT>/audio`|
+| `GET_AUDIO_FILE_EP_URL`  | `http://orchestrator:<API_PORT>/audio`        |
 | `S3_AUDIO_KEY`           | `church-bells.wav`                            |
 
 ### Runtime flow
@@ -373,11 +373,16 @@ flowchart LR
     subgraph s3-net
         ORCH --- S3API[rustfs :9000]
     end
+    subgraph streamers-net
+        ORCH --- STR["opus-streamer-&lt;uuid&gt;"]
+    end
 ```
 
 - Ports are bound to `127.0.0.1` only. Postgres and the rustfs S3 API are not published.
-- Streamer containers are not on any compose network. They reach the orchestrator and the audio
-  gateway through `host.docker.internal`.
+- The orchestrator attaches streamer containers to `streamers-net` (Docker name
+  `simulate-streamers-network`). They reach the orchestrator at `http://orchestrator:3002`.
+- Streamers reach the audio gateway through `host.docker.internal`. See
+  [container networks and host ports](docs/concepts/docker-networks-and-host-ports.md).
 
 ### Images and commands
 
@@ -407,6 +412,7 @@ docker compose up -d
 | `S3_ENDPOINT_URL`, `S3_REGION`, `S3_AUDIO_BUCKET` | S3 target                   |
 | `STREAMER_DCKR_IMG_NAME`          | Image for new streamer containers           |
 | `STREAMER_DCKR_CONTAINER_PREFIX`  | Container name prefix (fallback `STREAMER_DCKR_SVC_PREFIX`) |
+| `STREAMERS_DCKR_NETWORK`          | Docker network streamer containers join     |
 | `AUDIO_GATEWAY_URL`               | Passed to streamers, polled for health      |
 
 ## 09 Scalability and Known Limits

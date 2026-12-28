@@ -366,6 +366,7 @@ async fn create_simulated_streamer(
         &state.docker,
         &state.streamer_dckr_img_name,
         &state.streamer_dckr_container_prefix,
+        &state.streamers_dckr_network,
         
         payload.streamer_id,
         audio_config.sample_rate as u32,

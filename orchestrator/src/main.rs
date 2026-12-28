@@ -37,6 +37,8 @@ const ENV_S3_ENDPOINT_URL: &str = "S3_ENDPOINT_URL";
 const ENV_S3_REGION: &str = "S3_REGION";
 const ENV_S3_AUDIO_BUCKET: &str = "S3_AUDIO_BUCKET";
 
+const ENV_STREAMERS_DCKR_NETWORK: &str = "STREAMERS_DCKR_NETWORK";
+
 pub static API_PORT: LazyLock<u16> = LazyLock::new(|| {
     std::env::var(ENV_API_PORT)
         .unwrap_or_else(|_| DEFAULT_API_PORT.to_string())
@@ -152,6 +154,7 @@ pub struct AppState {
 
     pub streamer_dckr_img_name: String,
     pub streamer_dckr_container_prefix: String,
+    pub streamers_dckr_network: String,
 
     pub audio_gateway_url: String,
 
@@ -262,6 +265,7 @@ async fn main() {
         streamer_dckr_container_prefix: env::var(ENV_STREAMER_DCKR_CONTAINER_PREFIX)
             .or_else(|_| env::var(ENV_STREAMER_DCKR_SVC_PREFIX))
             .expect(&format!("Neither {} nor {} environment variable is set", ENV_STREAMER_DCKR_CONTAINER_PREFIX, ENV_STREAMER_DCKR_SVC_PREFIX)),
+        streamers_dckr_network: get_env_var(ENV_STREAMERS_DCKR_NETWORK),
         audio_gateway_url: get_env_var(ENV_AUDIO_GATEWAY_URL),
 
         audio_gateway_health: AtomicBool::new(false),
