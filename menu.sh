@@ -21,8 +21,7 @@ trap 'echo -e "\nExecution aborted by user."; exit 130' SIGINT
 
 
 function build_all_images() {
-	docker build --load -t sim-audio-streamer:1.0 ./sim-audio-streamer
-	docker build --load -t streamers-scaler:1.0 ./streamers-scaler
+    docker compose -f docker-compose.build.yml build
 }
 
 
