@@ -550,11 +550,28 @@
           "name"
         ],
         "properties": {
+          "duration": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Audio duration in seconds, computed at upload. `null` for folders and for files stored\nwithout it."
+          },
           "fs_type": {
             "$ref": "#/components/schemas/FileSystemType"
           },
           "name": {
             "type": "string"
+          },
+          "size": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "File size in bytes. `null` for folders.",
+            "minimum": 0
           }
         }
       },

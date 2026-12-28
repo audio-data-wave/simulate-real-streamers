@@ -1,11 +1,10 @@
 import React from 'react';
 import { Play, Pause, Download, FileAudio, Clock, HardDrive, Loader2 } from 'lucide-react';
-import { FileSystemEntry, AudioMetadata, AudioPlaybackState } from '../types';
+import { FileSystemEntry, AudioPlaybackState } from '../types';
 import { formatDuration, formatFileSize, getFileExtension } from '../utils';
 
 export interface AudioGridViewProps {
   files: FileSystemEntry[];
-  metadataMap: Record<string, AudioMetadata>;
   playback: AudioPlaybackState;
   downloadingFiles: Set<string>;
   onTogglePlay: (fileName: string) => void;
@@ -14,7 +13,6 @@ export interface AudioGridViewProps {
 
 export const AudioGridView: React.FC<AudioGridViewProps> = ({
   files,
-  metadataMap,
   playback,
   downloadingFiles,
   onTogglePlay,
@@ -23,16 +21,16 @@ export const AudioGridView: React.FC<AudioGridViewProps> = ({
   return (
     <div className="audio-grid-container">
       {files.map((file) => {
-        const meta = metadataMap[file.name] || {};
         const isCurrentTrack = playback.playingFileName === file.name;
         const isPlayingThis = isCurrentTrack && playback.isPlaying;
+        const isLoadingThis = isCurrentTrack && playback.isLoading;
         const isDownloading = downloadingFiles.has(file.name);
         const ext = getFileExtension(file.name);
 
         const displayDuration =
           isCurrentTrack && playback.duration > 0
             ? playback.duration
-            : meta.duration;
+            : file.duration;
 
         return (
           <div
@@ -78,7 +76,7 @@ export const AudioGridView: React.FC<AudioGridViewProps> = ({
                 </div>
                 <div className="meta-chip" title="File Size">
                   <HardDrive size={11} color="var(--text-muted)" />
-                  <span>{formatFileSize(meta.size)}</span>
+                  <span>{formatFileSize(file.size)}</span>
                 </div>
               </div>
             </div>
@@ -91,7 +89,12 @@ export const AudioGridView: React.FC<AudioGridViewProps> = ({
                 onClick={() => onTogglePlay(file.name)}
                 aria-label={isPlayingThis ? `Pause ${file.name}` : `Play ${file.name}`}
               >
-                {isPlayingThis ? (
+                {isLoadingThis ? (
+                  <>
+                    <Loader2 size={13} className="animate-spin" />
+                    <span>Loading</span>
+                  </>
+                ) : isPlayingThis ? (
                   <>
                     <Pause size={13} fill="currentColor" />
                     <span>Pause</span>

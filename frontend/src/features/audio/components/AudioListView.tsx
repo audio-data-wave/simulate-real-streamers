@@ -1,11 +1,10 @@
 import React from 'react';
 import { Play, Pause, Download, FileAudio, Loader2 } from 'lucide-react';
-import { FileSystemEntry, AudioMetadata, AudioPlaybackState } from '../types';
+import { FileSystemEntry, AudioPlaybackState } from '../types';
 import { formatDuration, formatFileSize, getFileExtension } from '../utils';
 
 export interface AudioListViewProps {
   files: FileSystemEntry[];
-  metadataMap: Record<string, AudioMetadata>;
   playback: AudioPlaybackState;
   downloadingFiles: Set<string>;
   onTogglePlay: (fileName: string) => void;
@@ -14,7 +13,6 @@ export interface AudioListViewProps {
 
 export const AudioListView: React.FC<AudioListViewProps> = ({
   files,
-  metadataMap,
   playback,
   downloadingFiles,
   onTogglePlay,
@@ -33,9 +31,9 @@ export const AudioListView: React.FC<AudioListViewProps> = ({
         </thead>
         <tbody>
           {files.map((file) => {
-            const meta = metadataMap[file.name] || {};
             const isCurrentTrack = playback.playingFileName === file.name;
             const isPlayingThis = isCurrentTrack && playback.isPlaying;
+            const isLoadingThis = isCurrentTrack && playback.isLoading;
             const isDownloading = downloadingFiles.has(file.name);
             const ext = getFileExtension(file.name);
 
@@ -43,7 +41,7 @@ export const AudioListView: React.FC<AudioListViewProps> = ({
             const displayDuration =
               isCurrentTrack && playback.duration > 0
                 ? playback.duration
-                : meta.duration;
+                : file.duration;
 
             return (
               <tr
@@ -70,7 +68,7 @@ export const AudioListView: React.FC<AudioListViewProps> = ({
                 </td>
                 <td>
                   <span className="audio-meta-text">
-                    {formatFileSize(meta.size)}
+                    {formatFileSize(file.size)}
                   </span>
                 </td>
                 <td>
@@ -82,7 +80,9 @@ export const AudioListView: React.FC<AudioListViewProps> = ({
                       aria-label={isPlayingThis ? `Pause ${file.name}` : `Play ${file.name}`}
                       title={isPlayingThis ? 'Pause' : 'Play'}
                     >
-                      {isPlayingThis ? (
+                      {isLoadingThis ? (
+                        <Loader2 size={14} className="animate-spin" />
+                      ) : isPlayingThis ? (
                         <Pause size={14} fill="currentColor" />
                       ) : (
                         <Play size={14} fill="currentColor" />

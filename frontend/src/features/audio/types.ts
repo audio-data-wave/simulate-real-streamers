@@ -3,6 +3,10 @@ export type FileSystemType = 'File' | 'Folder';
 export interface FileSystemEntry {
   fs_type: FileSystemType;
   name: string;
+  // Bytes; null for folders
+  size: number | null;
+  // Seconds; null for folders and for files stored without a duration
+  duration: number | null;
 }
 
 export interface PageMetadata {
@@ -15,13 +19,6 @@ export interface PageMetadata {
 export interface FileSystemEntriesPage {
   items: FileSystemEntry[];
   metadata: PageMetadata;
-}
-
-export interface AudioMetadata {
-  // null: duration cannot be computed (non-WAV file)
-  duration?: number | null;
-  size?: number;
-  isLoading?: boolean;
 }
 
 export type ViewMode = 'list' | 'grid';

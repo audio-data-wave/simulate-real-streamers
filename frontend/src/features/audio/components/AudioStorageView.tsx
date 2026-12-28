@@ -39,7 +39,6 @@ export const AudioStorageView: React.FC<AudioStorageViewProps> = ({ onCountChang
     setPage,
     pageSize,
     setPageSize,
-    metadataMap,
     playback,
     isUploadModalOpen,
     setIsUploadModalOpen,
@@ -207,7 +206,6 @@ export const AudioStorageView: React.FC<AudioStorageViewProps> = ({ onCountChang
         ) : viewMode === 'list' ? (
           <AudioListView
             files={files}
-            metadataMap={metadataMap}
             playback={playback}
             downloadingFiles={downloadingFiles}
             onTogglePlay={togglePlay}
@@ -216,7 +214,6 @@ export const AudioStorageView: React.FC<AudioStorageViewProps> = ({ onCountChang
         ) : (
           <AudioGridView
             files={files}
-            metadataMap={metadataMap}
             playback={playback}
             downloadingFiles={downloadingFiles}
             onTogglePlay={togglePlay}
@@ -289,11 +286,11 @@ export const AudioStorageView: React.FC<AudioStorageViewProps> = ({ onCountChang
       <AudioPlayerBar
         playback={{
           ...playback,
-          // Fall back to the duration parsed from the WAV header until the player reports one
+          // Fall back to the listed duration until the player reports one
           duration:
             playback.duration > 0
               ? playback.duration
-              : (playback.playingFileName && metadataMap[playback.playingFileName]?.duration) || 0,
+              : files.find((file) => file.name === playback.playingFileName)?.duration ?? 0,
         }}
         onTogglePlay={() => {
           if (playback.playingFileName) {

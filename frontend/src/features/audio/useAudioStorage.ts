@@ -4,12 +4,10 @@ import { normalizePageSize, DEFAULT_PAGE_SIZE } from '../../services/pagination'
 import {
   FileSystemEntry,
   PageMetadata,
-  AudioMetadata,
   ViewMode,
   AudioPlaybackState,
 } from './types';
 import { useModals } from '../../context/ModalContext';
-import { parseWavDuration } from './utils';
 
 export function useAudioStorage() {
   const { showError, showMessage } = useModals();
@@ -33,9 +31,6 @@ export function useAudioStorage() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
 
-  // Per-file metadata cache (duration and size)
-  const [metadataMap, setMetadataMap] = useState<Record<string, AudioMetadata>>({});
-
   // Audio Playback Engine
   const audioRef = useRef<HTMLAudioElement | null>(null);
   // Read by the audio element listeners, so the element isn't re-created on every track change
@@ -43,23 +38,41 @@ export function useAudioStorage() {
   // blob: URL of the track currently loaded into the audio element
   const objectUrlRef = useRef<string | null>(null);
 
-  // Whole audio files kept in memory: one GET per file serves metadata, playback and download.
-  // Promises are cached so concurrent callers share one in-flight request.
-  const audioBlobCacheRef = useRef<Map<string, Promise<Blob>>>(new Map());
+  // The loaded track, kept so downloading it doesn't fetch it again. Only one file is retained.
+  const loadedTrackRef = useRef<{ fileName: string; blob: Blob } | null>(null);
+  // In-flight downloads, so concurrent callers share one request
+  const pendingBlobsRef = useRef<Map<string, Promise<Blob>>>(new Map());
 
   const getAudioBlob = useCallback((fileName: string): Promise<Blob> => {
-    const cache = audioBlobCacheRef.current;
-    const cached = cache.get(fileName);
-    if (cached) return cached;
+    const loaded = loadedTrackRef.current;
+    if (loaded?.fileName === fileName) return Promise.resolve(loaded.blob);
 
-    const pending = audioApi.fetchAudioBlob(fileName);
-    cache.set(fileName, pending);
-    // Drop failed downloads so the next caller retries
-    pending.catch(() => {
-      if (cache.get(fileName) === pending) cache.delete(fileName);
+    const requests = pendingBlobsRef.current;
+    const inFlight = requests.get(fileName);
+    if (inFlight) return inFlight;
+
+    const pending = audioApi.fetchAudioBlob(fileName).finally(() => {
+      if (requests.get(fileName) === pending) requests.delete(fileName);
     });
+    requests.set(fileName, pending);
     return pending;
   }, []);
+
+  // Unload the current track and free its memory
+  const releaseTrack = useCallback(() => {
+    const audio = audioRef.current;
+    if (audio) {
+      audio.pause();
+      audio.removeAttribute('src');
+      audio.load();
+    }
+    if (objectUrlRef.current) {
+      URL.revokeObjectURL(objectUrlRef.current);
+      objectUrlRef.current = null;
+    }
+    loadedTrackRef.current = null;
+  }, []);
+
   const [playback, setPlayback] = useState<AudioPlaybackState>({
     playingFileName: null,
     isPlaying: false,
@@ -93,17 +106,6 @@ export function useAudioStorage() {
 
     const onLoadedMetadata = () => {
       const dur = Number.isFinite(audio.duration) ? audio.duration : 0;
-      const fileName = playingFileNameRef.current;
-      if (fileName && dur > 0) {
-        // Update cache with duration
-        setMetadataMap((m) => ({
-          ...m,
-          [fileName]: {
-            ...m[fileName],
-            duration: dur,
-          },
-        }));
-      }
       setPlayback((prev) => ({
         ...prev,
         duration: dur,
@@ -190,58 +192,19 @@ export function useAudioStorage() {
     return audioFiles.filter((f) => f.name.toLowerCase().includes(q));
   }, [audioFiles, searchQuery]);
 
-  // Files whose metadata was already requested, so each file is fetched once
-  const requestedMetadataRef = useRef<Set<string>>(new Set());
-  const isMountedRef = useRef(true);
-
-  useEffect(() => {
-    isMountedRef.current = true;
-    return () => {
-      isMountedRef.current = false;
-    };
-  }, []);
-
-  // Lazy fetch metadata (duration and size) for files currently displayed
-  useEffect(() => {
-    audioFiles.forEach(async (file) => {
-      if (requestedMetadataRef.current.has(file.name)) return;
-      requestedMetadataRef.current.add(file.name);
-
-      setMetadataMap((prev) => ({
-        ...prev,
-        [file.name]: { ...prev[file.name], isLoading: true },
-      }));
-
-      try {
-        const blob = await getAudioBlob(file.name);
-        const duration = parseWavDuration(await blob.arrayBuffer()) ?? null;
-        if (isMountedRef.current) {
-          setMetadataMap((prev) => ({
-            ...prev,
-            [file.name]: { duration, size: blob.size, isLoading: false },
-          }));
-        }
-      } catch {
-        if (isMountedRef.current) {
-          setMetadataMap((prev) => ({
-            ...prev,
-            [file.name]: { ...prev[file.name], isLoading: false },
-          }));
-        }
-      }
-    });
-  }, [audioFiles, getAudioBlob]);
-
   // Playback control functions
   const play = useCallback(async (fileName: string) => {
     const audio = audioRef.current;
     if (!audio) return;
 
-    audio.pause();
+    releaseTrack();
     playingFileNameRef.current = fileName;
     setPlayback((prev) => ({
       ...prev,
       playingFileName: fileName,
+      isPlaying: false,
+      currentTime: 0,
+      duration: 0,
       isLoading: true,
     }));
 
@@ -260,18 +223,20 @@ export function useAudioStorage() {
     // Another track was picked while this one was loading
     if (playingFileNameRef.current !== fileName) return;
 
-    const previousUrl = objectUrlRef.current;
+    releaseTrack();
+    loadedTrackRef.current = { fileName, blob };
     objectUrlRef.current = URL.createObjectURL(blob);
     audio.src = objectUrlRef.current;
-    if (previousUrl) URL.revokeObjectURL(previousUrl);
 
     audio
       .play()
       .catch((err) => {
+        // Unloading a track rejects its play(); don't reset the state of the next one
+        if (playingFileNameRef.current !== fileName) return;
         setPlayback((prev) => ({ ...prev, isPlaying: false, isLoading: false }));
         console.warn('Playback play() call failed:', err);
       });
-  }, [getAudioBlob, showError]);
+  }, [getAudioBlob, releaseTrack, showError]);
 
   const pause = useCallback(() => {
     const audio = audioRef.current;
@@ -285,6 +250,9 @@ export function useAudioStorage() {
       if (playback.playingFileName === fileName) {
         if (playback.isPlaying) {
           pause();
+        } else if (!objectUrlRef.current) {
+          // Still downloading, or the download failed: retry only in the latter case
+          if (!playback.isLoading) play(fileName);
         } else {
           const audio = audioRef.current;
           if (audio) {
@@ -295,7 +263,7 @@ export function useAudioStorage() {
         play(fileName);
       }
     },
-    [playback.playingFileName, playback.isPlaying, play, pause]
+    [playback.playingFileName, playback.isPlaying, playback.isLoading, play, pause]
   );
 
   const seek = useCallback((time: number) => {
@@ -324,11 +292,7 @@ export function useAudioStorage() {
   }, []);
 
   const stop = useCallback(() => {
-    const audio = audioRef.current;
-    if (audio) {
-      audio.pause();
-      audio.currentTime = 0;
-    }
+    releaseTrack();
     playingFileNameRef.current = null;
     setPlayback((prev) => ({
       ...prev,
@@ -338,30 +302,17 @@ export function useAudioStorage() {
       duration: 0,
       isLoading: false,
     }));
-  }, []);
+  }, [releaseTrack]);
 
   // Upload audio file handler
   const uploadAudio = async (file: File): Promise<boolean> => {
     setIsUploading(true);
     try {
-      // Calculate local duration before upload (null for non-WAV files)
-      const localDuration = parseWavDuration(await file.arrayBuffer()) ?? null;
-
       await audioApi.uploadAudioFile(file);
 
-      // The uploaded file is already in memory; no need to GET it back
-      audioBlobCacheRef.current.set(file.name, Promise.resolve(file));
-
-      // Pre-seed metadata cache with exact client-side metrics
-      requestedMetadataRef.current.add(file.name);
-      setMetadataMap((prev) => ({
-        ...prev,
-        [file.name]: {
-          duration: localDuration,
-          size: file.size,
-          isLoading: false,
-        },
-      }));
+      // Copies of a replaced file are stale
+      pendingBlobsRef.current.delete(file.name);
+      if (loadedTrackRef.current?.fileName === file.name) loadedTrackRef.current = null;
 
       showMessage(`Audio file "${file.name}" uploaded successfully.`, 'Upload Complete', 'success');
       await fetchEntries();
@@ -380,15 +331,6 @@ export function useAudioStorage() {
     try {
       const blob = await getAudioBlob(fileName);
       audioApi.saveAudioBlob(blob, fileName);
-      if (blob.size > 0) {
-        setMetadataMap((prev) => ({
-          ...prev,
-          [fileName]: {
-            ...prev[fileName],
-            size: blob.size,
-          },
-        }));
-      }
     } catch (err) {
       showError(err, 'Audio Download Failed');
     } finally {
@@ -421,7 +363,6 @@ export function useAudioStorage() {
     setPage,
     pageSize,
     setPageSize: handleSetPageSize,
-    metadataMap,
     playback,
     isUploadModalOpen,
     setIsUploadModalOpen,

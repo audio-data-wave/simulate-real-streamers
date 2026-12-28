@@ -474,8 +474,10 @@ None.
 | Field | Type | Optional | Constraints | Description |
 |---|---|---|---|---|
 | `items` | array of `FileSystemEntry` | no |  |  |
+| `items[].duration` | number (double) \| null | yes |  | Audio duration in seconds, computed at upload. `null` for folders and for files stored<br>without it |
 | `items[].fs_type` | string (`FileSystemType`) | no |  | See below. |
 | `items[].name` | string | no |  |  |
+| `items[].size` | integer (int64) \| null | yes | min: 0 | File size in bytes. `null` for folders |
 | `metadata` | object (`PageMetadata`) | no |  |  |
 | `metadata.current_page` | integer (int64) | no | min: 0 |  |
 | `metadata.page_size` | integer (int64) | no | min: 0 |  |

@@ -21,7 +21,7 @@ use uuid::Uuid;
 
 use crate::{AppState, AudioOptionsResponse, ChannelCount, ErrResponse, MsgResponse, SampleRate};
 use crate::s3_utils;
-use crate::utils::{db_utils, docker_utils};
+use crate::utils::{db_utils, docker_utils, wav_utils};
 
 #[derive(Serialize, ToResponse, ToSchema)]
 pub struct HealthStatusResponse {
@@ -50,6 +50,9 @@ const MAX_AUDIO_UPLOAD_BYTES: usize = 100 * 1024 * 1024;
 /// Accepted `chunk_seconds` range. Zero would make the streamer panic in `tokio::time::interval`.
 /// Keep in sync with the `AudioConfig` schema and the options offered by the frontend.
 const CHUNK_SECONDS_RANGE: std::ops::RangeInclusive<u64> = 1..=60;
+
+/// How many S3 `HEAD` requests one `/audio/list` call may have in flight.
+const MAX_CONCURRENT_HEAD_REQUESTS: usize = 16;
 
 pub fn app_router() -> Router<Arc<AppState>> {
     Router::new()
@@ -738,12 +741,17 @@ pub async fn upload_audio_handler(
                 .into_response();
         }
 
+        let duration_seconds = wav_utils::wav_duration_seconds(&data);
+        if duration_seconds.is_none() {
+            log::warn!("Couldn't compute the duration of '{}' from its WAV header", file_name);
+        }
 
         if let Err(err) = s3_utils::upload_file(
             &state.s3_client,
             &state.s3_config.bucket,
             &s3_path,
             data,
+            duration_seconds,
         )
         .await
         {
@@ -932,7 +940,12 @@ pub enum FileSystemType {
 #[derive(Serialize, Debug, Clone, ToSchema)]
 pub struct FileSystemEntry {
     fs_type: FileSystemType,
-    name: String
+    name: String,
+    /// File size in bytes. `null` for folders.
+    size: Option<u64>,
+    /// Audio duration in seconds, computed at upload. `null` for folders and for files stored
+    /// without it.
+    duration: Option<f64>,
 }
 
 
@@ -1032,7 +1045,7 @@ pub async fn list_audio_entries(
     let prefix = "";
 
     let mut folders: Vec<String> = Vec::new();
-    let mut files: Vec<String> = Vec::new();
+    let mut files: Vec<(String, Option<u64>)> = Vec::new();
     let mut continuation_token: Option<String> = None;
 
     // Retrieve all entries under the prefix using delimiter "/"
@@ -1091,7 +1104,8 @@ pub async fn list_audio_entries(
                         .to_string();
 
                     if !relative_name.is_empty() {
-                        files.push(relative_name);
+                        let size = obj.size.and_then(|size| u64::try_from(size).ok());
+                        files.push((relative_name, size));
                     }
                 }
             }
@@ -1115,13 +1129,17 @@ pub async fn list_audio_entries(
         all_entries.push(FileSystemEntry {
             fs_type: FileSystemType::Folder,
             name: folder,
+            size: None,
+            duration: None,
         });
     }
 
-    for file in files {
+    for (file, size) in files {
         all_entries.push(FileSystemEntry {
             fs_type: FileSystemType::File,
             name: file,
+            size,
+            duration: None,
         });
     }
 
@@ -1134,12 +1152,19 @@ pub async fn list_audio_entries(
 
     // Calculate window slice for requested page
     let start_index = ((page - 1) * page_size) as usize;
-    let items = if start_index >= all_entries.len() {
+    let page_entries = if start_index >= all_entries.len() {
         Vec::new()
     } else {
         let end_index = (start_index + page_size as usize).min(all_entries.len());
         all_entries[start_index..end_index].to_vec()
     };
+
+    // The S3 listing doesn't include user metadata, so read it only for the requested page
+    let items: Vec<FileSystemEntry> = stream::iter(page_entries)
+        .map(|entry| with_audio_duration(&state, entry))
+        .buffered(MAX_CONCURRENT_HEAD_REQUESTS)
+        .collect()
+        .await;
 
     let res = FileSystemEntriesPage {
         metadata: PageMetadata {
@@ -1152,6 +1177,25 @@ pub async fn list_audio_entries(
     };
 
     (StatusCode::OK, Json(res)).into_response()
+}
+
+/// Fills in the stored duration of a file entry. A failed lookup only leaves the duration empty,
+/// so one unreadable object doesn't fail the whole listing.
+async fn with_audio_duration(state: &AppState, mut entry: FileSystemEntry) -> FileSystemEntry {
+    if matches!(entry.fs_type, FileSystemType::File) {
+        entry.duration = s3_utils::get_audio_duration(
+            &state.s3_client,
+            &state.s3_config.bucket,
+            &entry.name,
+        )
+        .await
+        .unwrap_or_else(|err| {
+            log::warn!("Couldn't get the duration of '{}': {}", entry.name, err);
+            None
+        });
+    }
+
+    entry
 }
 
 #[cfg(test)]

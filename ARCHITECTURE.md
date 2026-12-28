@@ -152,7 +152,7 @@ Swagger UI: `/swagger-ui`. Spec: `/api-doc/openapi.json`. Full reference:
 | GET    | `/audio-streamers/{id}/logs`       | Docker            | SSE, `follow` + timestamps, stderr tagged       |
 | POST   | `/audio`                           | Docker, PG, S3    | Multipart upload, field `file`                  |
 | GET    | `/audio?file_name=<key>`           | S3                | Download; MIME sniffed from bytes               |
-| GET    | `/audio/list?page=&page_size=`     | S3                | Paginated `{metadata, items}`                   |
+| GET    | `/audio/list?page=&page_size=`     | S3                | Paginated `{metadata, items}`, with file size and duration |
 
 Error body: `{"err": "<message>"}`. Success message body: `{"msg": "<message>"}`.
 
@@ -217,7 +217,7 @@ flowchart TD
     D -->|yes| X409["409 {msg, streamer_ids}"]
     D -->|no| E{bytes non-empty<br/>and WAV magic?}
     E -->|no| X400
-    E -->|yes| F[PutObject key = file name]
+    E -->|yes| F[PutObject key = file name<br/>+ duration metadata]
     F --> G["201 created / replaced"]
 ```
 
@@ -245,6 +245,9 @@ erDiagram
 
 - One bucket, `S3_AUDIO_BUCKET` (default `audio`), created by the orchestrator.
 - Flat keys: object key equals file name. Path-style addressing.
+- User metadata `duration-seconds`: WAV duration computed at upload. `GET /audio/list` reads it with
+  one `HEAD` per file of the requested page; objects stored without it are listed with
+  `duration: null`.
 - Only the orchestrator reads or writes S3. Streamers never do
   ([ADR-002](docs/adr/adr-02.md)).
 
