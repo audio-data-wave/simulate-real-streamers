@@ -41,10 +41,9 @@ export const CreateAudioStreamerConfigModal: React.FC<CreateAudioStreamerConfigM
     setLoadError(null);
 
     orchestratorApi
-      .getAudioList()
-      .then((res) => {
+      .getAllAudioFiles()
+      .then((files) => {
         if (!isMounted) return;
-        const files = (res.items || []).filter((item) => item.fs_type === 'File');
         setAudioFiles(files);
         if (files.length > 0 && !s3AudioKey) {
           setS3AudioKey(files[0].name);

@@ -4,6 +4,7 @@ import {
   AudioStreamerPayload,
   OrchestratorSettings,
   HealthCheckResponse,
+  AudioItem,
   AudioListResponse,
   AudioConfig,
 } from './types';
@@ -59,6 +60,25 @@ export const orchestratorApi = {
       },
       errorContextTitle: 'Failed to fetch audio file list',
     });
+  },
+
+  /** Fetches every page of the audio list and returns only the files (no folders). */
+  async getAllAudioFiles(): Promise<AudioItem[]> {
+    // Keyed by name: if the bucket changes between requests, an entry can shift onto the next page and repeat.
+    const files = new Map<string, AudioItem>();
+    let page = 1;
+    let totalPages = 1;
+
+    do {
+      const res = await orchestratorApi.getAudioList({ page, page_size: 100 });
+      for (const item of res.items || []) {
+        if (item.fs_type === 'File') files.set(item.name, item);
+      }
+      totalPages = res.metadata?.total_pages ?? 1;
+      page += 1;
+    } while (page <= totalPages);
+
+    return [...files.values()];
   },
 
   async stopStreamer(streamerId: string): Promise<unknown> {
