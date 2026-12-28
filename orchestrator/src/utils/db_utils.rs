@@ -1,4 +1,7 @@
-use sea_orm::{ActiveValue::Set, ConnectOptions, Database, DatabaseConnection, DbErr, EntityTrait, SqlErr};
+use sea_orm::{
+    ActiveValue::Set, ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbErr,
+    EntityTrait, PaginatorTrait, QueryOrder, SqlErr, sea_query::OnConflict,
+};
 use sea_orm_migration::MigratorTrait;
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -7,7 +10,7 @@ use tokio::time::sleep;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::entities::audio_configs;
+use crate::entities::{audio_configs, audio_files};
 use crate::migrations::Migrator;
 use crate::{ChannelCount, NumChannelsType, SampleRate, SampleRateType};
 
@@ -147,4 +150,63 @@ pub async fn delete_streamer_audio_config(
         .await
         .map(|_| ())
         .map_err(|e: DbErr| format!("Postgres DELETE error: {}", e))
+}
+
+/// Stores the metadata of an uploaded audio file, replacing the one of a previous upload.
+pub async fn upsert_audio_file(
+    db: &impl ConnectionTrait,
+    s3_audio_key: &str,
+    size_bytes: u64,
+    duration_seconds: Option<f64>,
+) -> Result<(), String> {
+    let size_bytes = i64::try_from(size_bytes)
+        .map_err(|_| format!("size_bytes must be <= {}", i64::MAX))?;
+
+    let row = audio_files::ActiveModel {
+        s3_audio_key: Set(s3_audio_key.to_string()),
+        size_bytes: Set(size_bytes),
+        duration_seconds: Set(duration_seconds),
+    };
+
+    audio_files::Entity::insert(row)
+        .on_conflict(
+            OnConflict::column(audio_files::Column::S3AudioKey)
+                .update_columns([
+                    audio_files::Column::SizeBytes,
+                    audio_files::Column::DurationSeconds,
+                ])
+                .to_owned(),
+        )
+        .exec_without_returning(db)
+        .await
+        .map(|_| ())
+        .map_err(|e: DbErr| format!("Postgres UPSERT error: {}", e))
+}
+
+/// Returns one page (1-based) of audio files ordered by name, and the total number of files.
+pub async fn list_audio_files(
+    db: &DatabaseConnection,
+    page: u64,
+    page_size: u64,
+) -> Result<(Vec<audio_files::Model>, u64), String> {
+    let paginator = audio_files::Entity::find()
+        .order_by_asc(audio_files::Column::S3AudioKey)
+        .paginate(db, page_size);
+
+    let totals = paginator
+        .num_items_and_pages()
+        .await
+        .map_err(|e: DbErr| format!("Postgres COUNT error: {}", e))?;
+
+    // Also keeps the SQL offset of an arbitrarily large page number from overflowing
+    if page == 0 || page > totals.number_of_pages {
+        return Ok((Vec::new(), totals.number_of_items));
+    }
+
+    let files = paginator
+        .fetch_page(page - 1)
+        .await
+        .map_err(|e: DbErr| format!("Postgres SELECT error: {}", e))?;
+
+    Ok((files, totals.number_of_items))
 }

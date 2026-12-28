@@ -13,6 +13,7 @@ use futures_util::{Stream, StreamExt, stream};
 use std::{net::SocketAddr, os::raw};
 use std::{convert::Infallible, sync::Arc};
 
+use sea_orm::TransactionTrait;
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::Ordering;
 use std::path::Path as FilePath;
@@ -50,9 +51,6 @@ const MAX_AUDIO_UPLOAD_BYTES: usize = 100 * 1024 * 1024;
 /// Accepted `chunk_seconds` range. Zero would make the streamer panic in `tokio::time::interval`.
 /// Keep in sync with the `AudioConfig` schema and the options offered by the frontend.
 const CHUNK_SECONDS_RANGE: std::ops::RangeInclusive<u64> = 1..=60;
-
-/// How many S3 `HEAD` requests one `/audio/list` call may have in flight.
-const MAX_CONCURRENT_HEAD_REQUESTS: usize = 16;
 
 pub fn app_router() -> Router<Arc<AppState>> {
     Router::new()
@@ -746,16 +744,42 @@ pub async fn upload_audio_handler(
             log::warn!("Couldn't compute the duration of '{}' from its WAV header", file_name);
         }
 
+        // Commit the metadata only after S3 accepted the file. The uncommitted row also makes a
+        // concurrent upload of the same file wait, so the metadata always matches the stored file.
+        let transaction = match state.db.begin().await {
+            Ok(transaction) => transaction,
+            Err(err) => {
+                log::error!("Couldn't start a database transaction due to: {}", err);
+                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            }
+        };
+
+        if let Err(err) = db_utils::upsert_audio_file(
+            &transaction,
+            &s3_path,
+            data.len() as u64,
+            duration_seconds,
+        )
+        .await
+        {
+            log::error!("Couldn't store the metadata of '{}' due to: {}", file_name, err);
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+
         if let Err(err) = s3_utils::upload_file(
             &state.s3_client,
             &state.s3_config.bucket,
             &s3_path,
             data,
-            duration_seconds,
         )
         .await
         {
             log::error!("Couldn't upload file due to: {}", err);
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+
+        if let Err(err) = transaction.commit().await {
+            log::error!("Couldn't commit the metadata of '{}' due to: {}", file_name, err);
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
 
@@ -933,6 +957,8 @@ pub async fn download_audio_handler(
 
 #[derive(Serialize, Debug, Clone, Copy, ToSchema)]
 pub enum FileSystemType {
+    /// Never returned: folders are out of scope. Kept so the API schema stays unchanged.
+    #[allow(dead_code)]
     Folder,
     File
 }
@@ -943,8 +969,8 @@ pub struct FileSystemEntry {
     name: String,
     /// File size in bytes. `null` for folders.
     size: Option<u64>,
-    /// Audio duration in seconds, computed at upload. `null` for folders and for files stored
-    /// without it.
+    /// Audio duration in seconds, computed at upload. `null` for folders and for files whose WAV
+    /// header doesn't allow computing it.
     duration: Option<f64>,
 }
 
@@ -1014,6 +1040,7 @@ pub struct PaginationQuery {
     ),
     tag = "Audio Storage",
     summary = "List audio entries",
+    description = "Lists uploaded audio files, ordered by name, from the metadata stored in PostgreSQL. S3 is not accessed.",
 )]
 pub async fn list_audio_entries(
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
@@ -1042,129 +1069,26 @@ pub async fn list_audio_entries(
         ).into_response();
     }
 
-    let prefix = "";
-
-    let mut folders: Vec<String> = Vec::new();
-    let mut files: Vec<(String, Option<u64>)> = Vec::new();
-    let mut continuation_token: Option<String> = None;
-
-    // Retrieve all entries under the prefix using delimiter "/"
-    loop {
-        let mut req = state.s3_client
-            .list_objects_v2()
-            .bucket(&state.s3_config.bucket)
-            .delimiter("/")
-            .set_continuation_token(continuation_token);
-
-        if !prefix.is_empty() {
-            req = req.prefix(prefix);
+    let (files, total_items) = match db_utils::list_audio_files(&state.db, page, page_size).await {
+        Ok(result) => result,
+        Err(err) => {
+            log::error!("Failed to list audio files due to: {}", err);
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
+    };
 
-        let resp = match req
-            .send()
-            .await
-        {
-            Ok(res) => res,
-            Err(err) => {
-                log::error!("Failed to list objects: due to {}", err);
-                return StatusCode::INTERNAL_SERVER_ERROR.into_response()
-            }
-        };
+    // An empty list still has one (empty) page
+    let total_pages = total_items.div_ceil(page_size).max(1);
 
-        // 1. Common prefixes represent subdirectories
-        if let Some(common_prefixes) = resp.common_prefixes {
-            for cp in common_prefixes {
-                if let Some(p) = cp.prefix {
-                    // Extract relative folder name
-                    let relative_name = p
-                        .strip_prefix(&prefix)
-                        .unwrap_or(&p)
-                        .trim_end_matches('/')
-                        .to_string();
-
-                    if !relative_name.is_empty() {
-                        folders.push(relative_name);
-                    }
-                }
-            }
-        }
-
-        // 2. Contents represent regular objects (files)
-        if let Some(contents) = resp.contents {
-            for obj in contents {
-                if let Some(key) = obj.key {
-                    // Ignore placeholder directory marker itself
-                    if key == prefix {
-                        continue;
-                    }
-
-                    let relative_name = key
-                        .strip_prefix(&prefix)
-                        .unwrap_or(&key)
-                        .to_string();
-
-                    if !relative_name.is_empty() {
-                        let size = obj.size.and_then(|size| u64::try_from(size).ok());
-                        files.push((relative_name, size));
-                    }
-                }
-            }
-        }
-
-        if resp.is_truncated.unwrap_or(false) {
-            continuation_token = resp.next_continuation_token;
-        } else {
-            break;
-        }
-    }
-
-    // Sort folders ASC, files ASC
-    folders.sort();
-    files.sort();
-
-    // Combine: directories first, then files
-    let mut all_entries: Vec<FileSystemEntry> = Vec::with_capacity(folders.len() + files.len());
-
-    for folder in folders {
-        all_entries.push(FileSystemEntry {
-            fs_type: FileSystemType::Folder,
-            name: folder,
-            size: None,
-            duration: None,
-        });
-    }
-
-    for (file, size) in files {
-        all_entries.push(FileSystemEntry {
+    let items: Vec<FileSystemEntry> = files
+        .into_iter()
+        .map(|file| FileSystemEntry {
             fs_type: FileSystemType::File,
-            name: file,
-            size,
-            duration: None,
-        });
-    }
-
-    let total_items = all_entries.len() as u64;
-    let total_pages = if total_items == 0 {
-        1
-    } else {
-        (total_items + page_size - 1) / page_size
-    };
-
-    // Calculate window slice for requested page
-    let start_index = ((page - 1) * page_size) as usize;
-    let page_entries = if start_index >= all_entries.len() {
-        Vec::new()
-    } else {
-        let end_index = (start_index + page_size as usize).min(all_entries.len());
-        all_entries[start_index..end_index].to_vec()
-    };
-
-    // The S3 listing doesn't include user metadata, so read it only for the requested page
-    let items: Vec<FileSystemEntry> = stream::iter(page_entries)
-        .map(|entry| with_audio_duration(&state, entry))
-        .buffered(MAX_CONCURRENT_HEAD_REQUESTS)
-        .collect()
-        .await;
+            name: file.s3_audio_key,
+            size: u64::try_from(file.size_bytes).ok(),
+            duration: file.duration_seconds,
+        })
+        .collect();
 
     let res = FileSystemEntriesPage {
         metadata: PageMetadata {
@@ -1177,25 +1101,6 @@ pub async fn list_audio_entries(
     };
 
     (StatusCode::OK, Json(res)).into_response()
-}
-
-/// Fills in the stored duration of a file entry. A failed lookup only leaves the duration empty,
-/// so one unreadable object doesn't fail the whole listing.
-async fn with_audio_duration(state: &AppState, mut entry: FileSystemEntry) -> FileSystemEntry {
-    if matches!(entry.fs_type, FileSystemType::File) {
-        entry.duration = s3_utils::get_audio_duration(
-            &state.s3_client,
-            &state.s3_config.bucket,
-            &entry.name,
-        )
-        .await
-        .unwrap_or_else(|err| {
-            log::warn!("Couldn't get the duration of '{}': {}", entry.name, err);
-            None
-        });
-    }
-
-    entry
 }
 
 #[cfg(test)]

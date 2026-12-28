@@ -198,6 +198,22 @@ CREATE TABLE audio_configs (
 - one row per audio streamer, keyed by the audio streamer UUID
 - rows are immutable: a second insert for the same UUID is rejected (no overwrite)
 
+### PostgreSQL audio file metadata
+
+Table `audio_files`, written by `POST /audio` and read by `GET /audio/list`
+(see [ADR-004](docs/adr/adr-04.md)):
+
+```sql
+CREATE TABLE audio_files (
+    s3_audio_key TEXT COLLATE "C" PRIMARY KEY,
+    size_bytes BIGINT NOT NULL CHECK (size_bytes >= 0),
+    duration_seconds DOUBLE PRECISION CHECK (duration_seconds >= 0)
+);
+```
+
+- one row per uploaded file: uploading the same file name again replaces its metadata
+- files added to or deleted from S3 directly are not reflected in the table
+
 ### Circular buffer
 
 ```mermaid

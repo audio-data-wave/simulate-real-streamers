@@ -444,6 +444,8 @@ No body.
 
 **List audio entries**
 
+Lists uploaded audio files, ordered by name, from the metadata stored in PostgreSQL. S3 is not accessed.
+
 #### Parameters
 
 | Name | In | Type | Required | Constraints | Description |
@@ -474,7 +476,7 @@ None.
 | Field | Type | Optional | Constraints | Description |
 |---|---|---|---|---|
 | `items` | array of `FileSystemEntry` | no |  |  |
-| `items[].duration` | number (double) \| null | yes |  | Audio duration in seconds, computed at upload. `null` for folders and for files stored<br>without it |
+| `items[].duration` | number (double) \| null | yes |  | Audio duration in seconds, computed at upload. `null` for folders and for files whose WAV<br>header doesn't allow computing it |
 | `items[].fs_type` | string (`FileSystemType`) | no |  | See below. |
 | `items[].name` | string | no |  |  |
 | `items[].size` | integer (int64) \| null | yes | min: 0 | File size in bytes. `null` for folders |

@@ -7,12 +7,16 @@
 use sea_orm_migration::prelude::*;
 
 mod m001_create_audio_configs;
+mod m002_create_audio_files;
 
 pub struct Migrator;
 
 #[async_trait::async_trait]
 impl MigratorTrait for Migrator {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-        vec![Box::new(m001_create_audio_configs::Migration)]
+        vec![
+            Box::new(m001_create_audio_configs::Migration),
+            Box::new(m002_create_audio_files::Migration),
+        ]
     }
 }

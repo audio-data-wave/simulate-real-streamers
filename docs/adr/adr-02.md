@@ -1,7 +1,8 @@
 # ADR-002: Audio file delivery to simulated audio streamers via S3 storage and orchestrator REST API
 
 ## Status
-Accepted
+Accepted (S3 as the single source of truth, with no file database in the orchestrator, superseded by
+[ADR-004](adr-04.md))
 
 ## Date
 2026-10-31

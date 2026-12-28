@@ -16,7 +16,7 @@ flowchart LR
     subgraph stack["docker-compose.yml"]
         FE["frontend<br/>nginx + React SPA"]
         ORCH["orchestrator<br/>Rust / Axum"]
-        PG[("postgres<br/>audio_configs")]
+        PG[("postgres<br/>audio_configs, audio_files")]
         S3[("rustfs<br/>S3 bucket")]
     end
 
@@ -51,7 +51,7 @@ flowchart LR
 |---------------|------------------|---------------------------------------------------------------------|
 | frontend      | `frontend/`      | Admin dashboard. nginx serves the SPA and reverse-proxies APIs.     |
 | orchestrator  | `orchestrator/`  | REST API. Docker lifecycle, audio configs, audio storage, health.   |
-| postgres      | image only       | Stores `audio_configs`. Schema owned by orchestrator migrations.    |
+| postgres      | image only       | Stores `audio_configs`, `audio_files`. Schema: orchestrator migrations. |
 | rustfs        | image only       | S3-compatible object storage for audio files.                       |
 | streamer      | `streamer/`      | Simulated IoT device. Loops a WAV, sends Opus/WebM over WebSocket.  |
 
@@ -77,11 +77,11 @@ simulate-real-streamers/
 ├── .env.example                # credentials, bucket, IMAGE_REGISTRY_URL, IMAGE_TAG
 ├── bootstrap.py                # idempotent seed: upload church-bells.wav + launch one streamer
 ├── church-bells.wav            # sample audio for bootstrap
-├── docs/adr/                   # architecture decision records (ADR-001..003)
+├── docs/adr/                   # architecture decision records (ADR-001..004)
 ├── orchestrator/
 │   ├── src/main.rs             # env, AppState, web server, health worker
 │   ├── src/endpoints.rs        # all HTTP handlers + OpenAPI doc
-│   ├── src/entities/           # SeaORM entity: audio_configs
+│   ├── src/entities/           # SeaORM entities: audio_configs, audio_files
 │   ├── src/migrations/         # SeaORM migrations, run at startup
 │   ├── src/utils/              # db_utils, docker_utils, s3_utils
 │   ├── migrations/*.sql        # SQL used by the migrations
@@ -152,7 +152,7 @@ Swagger UI: `/swagger-ui`. Spec: `/api-doc/openapi.json`. Full reference:
 | GET    | `/audio-streamers/{id}/logs`       | Docker            | SSE, `follow` + timestamps, stderr tagged       |
 | POST   | `/audio`                           | Docker, PG, S3    | Multipart upload, field `file`                  |
 | GET    | `/audio?file_name=<key>`           | S3                | Download; MIME sniffed from bytes               |
-| GET    | `/audio/list?page=&page_size=`     | S3                | Paginated `{metadata, items}`, with file size and duration |
+| GET    | `/audio/list?page=&page_size=`     | PG                | Paginated `{metadata, items}`, with file size and duration |
 
 Error body: `{"err": "<message>"}`. Success message body: `{"msg": "<message>"}`.
 
@@ -217,8 +217,11 @@ flowchart TD
     D -->|yes| X409["409 {msg, streamer_ids}"]
     D -->|no| E{bytes non-empty<br/>and WAV magic?}
     E -->|no| X400
-    E -->|yes| F[PutObject key = file name<br/>+ duration metadata]
-    F --> G["201 created / replaced"]
+    E -->|yes| T[begin transaction<br/>UPSERT audio_files: size, duration]
+    T --> F[PutObject key = file name]
+    F -->|fails| X500[rollback, 500]
+    F -->|ok| H[commit]
+    H --> G["201 created / replaced"]
 ```
 
 ## 05 Data Model
@@ -234,20 +237,25 @@ erDiagram
         BIGINT chunk_seconds ">= 0"
         TEXT s3_audio_key "S3 object key"
     }
+    audio_files {
+        TEXT s3_audio_key PK "S3 object key"
+        BIGINT size_bytes ">= 0"
+        DOUBLE_PRECISION duration_seconds "nullable, >= 0"
+    }
 ```
 
-- Created by SeaORM migration `m001_create_audio_configs` at orchestrator startup
+- Created by SeaORM migrations `m001_create_audio_configs` and `m002_create_audio_files` at startup
   (`CREATE TABLE IF NOT EXISTS`). Applied migrations are tracked in `seaql_migrations`.
 - No foreign key to S3: `s3_audio_key` is checked with `HEAD` only at insert time.
-- Decision record: [ADR-003](docs/adr/adr-03.md) (status: Proposed).
+- `audio_files` is written by `POST /audio` and is the only source of `GET /audio/list`. Files added to
+  or deleted from S3 directly are not reflected in it. `duration_seconds` is `NULL` when the WAV
+  header doesn't allow computing it.
+- Decision records: [ADR-003](docs/adr/adr-03.md), [ADR-004](docs/adr/adr-04.md) (status: Proposed).
 
 ### S3 (rustfs)
 
 - One bucket, `S3_AUDIO_BUCKET` (default `audio`), created by the orchestrator.
 - Flat keys: object key equals file name. Path-style addressing.
-- User metadata `duration-seconds`: WAV duration computed at upload. `GET /audio/list` reads it with
-  one `HEAD` per file of the requested page; objects stored without it are listed with
-  `duration: null`.
 - Only the orchestrator reads or writes S3. Streamers never do
   ([ADR-002](docs/adr/adr-02.md)).
 

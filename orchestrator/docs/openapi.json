@@ -305,6 +305,7 @@
           "Audio Storage"
         ],
         "summary": "List audio entries",
+        "description": "Lists uploaded audio files, ordered by name, from the metadata stored in PostgreSQL. S3 is not accessed.",
         "operationId": "list_audio_entries",
         "parameters": [
           {
@@ -556,7 +557,7 @@
               "null"
             ],
             "format": "double",
-            "description": "Audio duration in seconds, computed at upload. `null` for folders and for files stored\nwithout it."
+            "description": "Audio duration in seconds, computed at upload. `null` for folders and for files whose WAV\nheader doesn't allow computing it."
           },
           "fs_type": {
             "$ref": "#/components/schemas/FileSystemType"

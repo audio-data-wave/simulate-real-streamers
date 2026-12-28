@@ -5,7 +5,7 @@ export interface FileSystemEntry {
   name: string;
   // Bytes; null for folders
   size: number | null;
-  // Seconds; null for folders and for files stored without a duration
+  // Seconds; null for folders and for files whose duration couldn't be computed
   duration: number | null;
 }
 
