@@ -1,0 +1,94 @@
+name: Build and push images to GHCR
+
+on:
+  # Direct commits and PR merges both arrive on main as a push event.
+  push:
+    branches:
+      - main
+
+    paths:
+      - "streamer/**"
+      - "orchestrator/**"
+      - "frontend/**"
+      - "docker-compose.build.yml"
+      - ".github/workflows/CI-build-push-ghcr.yml"
+      # Exclusions must stay last: a later matching pattern overrides earlier ones.
+      - "!**/*.md"
+
+permissions:
+  contents: read
+
+env:
+  # Both variables are read by docker-compose.build.yml.
+  IMAGE_REGISTRY_URL: ghcr.io/${{ github.repository }}
+  IMAGE_TAG: ${{ github.sha }}
+
+jobs:
+  build:
+    name: Build ${{ matrix.service }}
+    runs-on: ubuntu-latest
+    strategy:
+      # One failed build cancels the others, and the push job is then skipped.
+      fail-fast: true
+      matrix:
+        service:
+          - streamer
+          - orchestrator
+          - frontend
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Build image
+        run: docker compose -f docker-compose.build.yml build ${{ matrix.service }}
+
+      # Jobs run on separate machines, so the image is handed to the push job as a file.
+      - name: Save image to archive
+        run: |
+          set -o pipefail
+          docker save "${IMAGE_REGISTRY_URL}/${{ matrix.service }}:${IMAGE_TAG}" \
+            | gzip > "${{ matrix.service }}.tar.gz"
+
+      - name: Upload image archive
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: image-${{ matrix.service }}
+          path: ${{ matrix.service }}.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  # A single job, not a matrix: every image must be loaded before the first push starts.
+  push:
+    name: Push all images
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Download image archives
+        uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: image-*
+          path: images
+          merge-multiple: true
+
+      - name: Load images
+        run: |
+          for archive in images/*.tar.gz; do
+            docker load --input "$archive"
+          done
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push images
+        run: docker compose -f docker-compose.build.yml push
