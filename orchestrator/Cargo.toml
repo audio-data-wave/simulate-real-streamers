@@ -20,6 +20,9 @@ reqwest = "0.13.5"
 # MIME & file type detection via magic bytes
 infer = "0.22.0"
 
+# WAV validation at upload. Keep in sync with the streamer, which decodes the files with it
+hound = "3.5.1"
+
 tokio-stream = { version = "0.1", features = ["sync"] }
 futures-util = "0.3"
 

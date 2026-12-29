@@ -739,6 +739,24 @@ pub async fn upload_audio_handler(
                 .into_response();
         }
 
+        // Magic bytes are not enough: the streamer crash-loops on a WAV that it can't decode
+        let (data, validation) = match tokio::task::spawn_blocking(move || {
+            let validation = wav_utils::validate_streamable_wav(&data);
+            (data, validation)
+        })
+        .await
+        {
+            Ok(result) => result,
+            Err(err) => {
+                log::error!("Validation of '{}' failed to complete due to: {}", file_name, err);
+                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            }
+        };
+        if let Err(err) = validation {
+            log::warn!("Rejected upload of '{file_name}': {err}");
+            return (StatusCode::BAD_REQUEST, Json(ErrResponse { err })).into_response();
+        }
+
         let duration_seconds = wav_utils::wav_duration_seconds(&data);
         if duration_seconds.is_none() {
             log::warn!("Couldn't compute the duration of '{}' from its WAV header", file_name);

@@ -1,3 +1,34 @@
+use std::io::Cursor;
+
+/// Checks that the streamer can play a WAV file, by decoding all of it with the same crate.
+///
+/// The streamer panics on every file rejected here, and is then restarted in a loop. This is CPU
+/// bound, so call it from a blocking thread. The error is meant for the uploader.
+pub fn validate_streamable_wav(data: &[u8]) -> Result<(), String> {
+    let mut reader = hound::WavReader::new(Cursor::new(data))
+        .map_err(|err| format!("Provided file is not a supported WAV file: {err}"))?;
+    let spec = reader.spec();
+
+    if !matches!(spec.channels, 1 | 2) {
+        return Err(format!(
+            "Unsupported number of channels: {}. Only mono (1) and stereo (2) WAV files are supported",
+            spec.channels
+        ));
+    }
+    if spec.sample_rate == 0 {
+        return Err("WAV file has a sample rate of 0 Hz".to_string());
+    }
+    if reader.len() == 0 {
+        return Err("WAV file contains no audio samples".to_string());
+    }
+
+    match spec.sample_format {
+        hound::SampleFormat::Float => reader.samples::<f32>().try_for_each(|s| s.map(drop)),
+        hound::SampleFormat::Int => reader.samples::<i32>().try_for_each(|s| s.map(drop)),
+    }
+    .map_err(|err| format!("WAV file has truncated or unsupported audio data: {err}"))
+}
+
 /// Computes the duration in seconds of a WAV file from its header.
 ///
 /// Returns `None` when the bytes are not a RIFF/WAVE file or the header is malformed.
@@ -87,5 +118,46 @@ mod tests {
         assert_eq!(wav_duration_seconds(&wav(&[fmt(BYTE_RATE)])), None);
         assert_eq!(wav_duration_seconds(&wav(&[chunk(b"data", 4, &[0; 4])])), None);
         assert_eq!(wav_duration_seconds(&wav(&[fmt(0), chunk(b"data", 4, &[0; 4])])), None);
+    }
+
+    /// 16-bit PCM file with a consistent header
+    fn pcm16(channels: u16, sample_rate: u32, data_size: u32, samples: &[u8]) -> Vec<u8> {
+        let block_align = channels * 2;
+        let body = [
+            1u16.to_le_bytes().as_slice(),
+            &channels.to_le_bytes(),
+            &sample_rate.to_le_bytes(),
+            &(sample_rate * u32::from(block_align)).to_le_bytes(),
+            &block_align.to_le_bytes(),
+            &16u16.to_le_bytes(),
+        ]
+        .concat();
+        wav(&[chunk(b"fmt ", 16, &body), chunk(b"data", data_size, samples)])
+    }
+
+    #[test]
+    fn accepts_streamable_files() {
+        for channels in [1, 2] {
+            assert_eq!(validate_streamable_wav(&pcm16(channels, 8_000, 8, &[0; 8])), Ok(()));
+        }
+    }
+
+    #[test]
+    fn rejects_unstreamable_files() {
+        let mut adpcm = pcm16(1, 8_000, 8, &[0; 8]);
+        adpcm[20] = 2; // format tag
+
+        for (file, expected) in [
+            (pcm16(3, 8_000, 12, &[0; 12]), "number of channels: 3"),
+            (pcm16(1, 0, 8, &[0; 8]), "0 Hz"),
+            (pcm16(1, 8_000, 0, &[]), "no audio samples"),
+            (pcm16(1, 8_000, 8, &[0; 4]), "truncated"),
+            (adpcm, "not a supported WAV"),
+            (wav(&[]), "not a supported WAV"),
+            (wav(&[fmt(BYTE_RATE)]), "not a supported WAV"),
+        ] {
+            let err = validate_streamable_wav(&file).unwrap_err();
+            assert!(err.contains(expected), "{err:?} should contain {expected:?}");
+        }
     }
 }
